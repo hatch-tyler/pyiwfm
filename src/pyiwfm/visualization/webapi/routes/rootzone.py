@@ -422,6 +422,14 @@ def get_soil_params(
     }
 
 
+@router.get("/parameter-options")
+def get_parameter_options() -> dict[str, Any]:
+    """Land uses with v4.x parameter data and their crop/category codes."""
+    model_state.require_loaded()
+    land_uses, categories = _land_use_categories(model_state.model)
+    return {"land_uses": land_uses, "categories": categories}
+
+
 @router.get("/parameter-map")
 def get_parameter_map(
     quantity: str = Query(default="initial_abstraction"),

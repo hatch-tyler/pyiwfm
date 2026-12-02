@@ -47,13 +47,13 @@ import {
   fetchDrawdownByElement, fetchDrawdownRange,
   fetchTransportSummary, fetchTransportConcentration, fetchTransportParticles,
   fetchRootZoneParameterMap,
+  fetchRootZoneParameterOptions,
 } from '../../api/client';
 import type {
   HydrographLocation, HydrographData, WellInfo,
   BCNodeInfo, SmallWatershedData, SmallWatershed, SmallWatershedGWNode,
   DiversionArc, MeshNodeInfo, CrossSectionHeadData,
   ConcentrationFrame, ConcentrationCell, ParticlePathsResponse, ParticlePath,
-  RootZoneLandUse,
 } from '../../api/client';
 import {
   interpolateColor, interpolateDivergingColor,
@@ -83,7 +83,6 @@ import { WatershedDetailPanel } from './WatershedDetailPanel';
 import { useObservationOverlay } from '../Observations/ObservationOverlay';
 
 /** Root zone land uses in probing order */
-const RZ_LAND_USES: RootZoneLandUse[] = ['nonponded', 'ponded', 'urban', 'native'];
 
 /** Log-scale floor for concentrations: this many decades below the maximum */
 const CONC_LOG_DECADES = 4;
@@ -658,25 +657,21 @@ export function ResultsMapView() {
       .catch(() => setTransportSummary(null));
   }, [setTransportSummary]);
 
-  // Probe which root zone land uses have v4.x parameter data
+  // Which root zone land uses have v4.x parameter data
   useEffect(() => {
     let cancelled = false;
-    const probe = async () => {
-      for (const lu of RZ_LAND_USES) {
-        try {
-          const resp = await fetchRootZoneParameterMap('curve_number', lu, 0);
-          if (cancelled) return;
-          setRzParamOptions({ land_uses: resp.land_uses, categories: resp.categories });
-          const current = useViewerStore.getState().rzParamLandUse;
-          if (resp.land_uses.length > 0 && !resp.land_uses.includes(current)) {
-            setRzParamLandUse(resp.land_uses[0]);
-          }
+    fetchRootZoneParameterOptions()
+      .then((opts) => {
+        if (cancelled) return;
+        if (opts.land_uses.length === 0) {
+          setRzParamOptions(null);
           return;
-        } catch { /* try the next land use */ }
-      }
-      if (!cancelled) setRzParamOptions(null);
-    };
-    probe();
+        }
+        setRzParamOptions({ land_uses: opts.land_uses, categories: opts.categories });
+        const current = useViewerStore.getState().rzParamLandUse;
+        if (!opts.land_uses.includes(current)) setRzParamLandUse(opts.land_uses[0]);
+      })
+      .catch(() => { if (!cancelled) setRzParamOptions(null); });
     return () => { cancelled = true; };
   }, [setRzParamOptions, setRzParamLandUse]);
 

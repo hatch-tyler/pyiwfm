@@ -123,6 +123,8 @@ class TestTransportRoutes:
 
     def test_particles(self, client, tmp_path: Path) -> None:  # noqa: ANN001
         c = client(_model(_transport(1, tmp_path)))
+        s = c.get("/api/transport/summary").json()
+        assert s["particle_tracking"]["max_particles"] == 1000  # NUMPAR, a limit
         j = c.get("/api/transport/particles").json()
         assert j["track_type"] == "BACKWARD"
         assert j["n_particles"] == 2
@@ -201,6 +203,8 @@ class TestRootzoneParameterMap:
         assert j["land_uses"] == ["nonponded"] and j["categories"]["nonponded"] == ["GR"]
         cn = c.get("/api/rootzone/parameter-map", params={"quantity": "curve_number"}).json()
         assert cn["min"] == 71.0
+        opts = c.get("/api/rootzone/parameter-options").json()
+        assert opts == {"land_uses": ["nonponded"], "categories": {"nonponded": ["GR"]}}
         bad = c.get("/api/rootzone/parameter-map", params={"quantity": "x"})
         assert bad.status_code == 400
         none = c.get("/api/rootzone/parameter-map", params={"land_use": "urban"})

@@ -143,7 +143,9 @@ def get_transport_summary() -> dict[str, Any]:
             "output_skip": pt.output_skip,
             "begin_date": pt.begin_date,
             "end_date": pt.end_date,
-            "n_particles": pt.n_particles,
+            # NUMPAR: an upper limit; the particles actually released are in
+            # the output (/particles -> n_particles)
+            "max_particles": pt.n_particles,
             "domain": _domain(pt.lower_left, pt.upper_right),
             "sources": [
                 {"position": _lnglat(src.x, src.y), "z": src.z, "start": src.start, "end": src.end}

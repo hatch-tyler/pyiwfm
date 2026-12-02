@@ -2082,7 +2082,8 @@ export interface TransportParticleSummary {
   output_skip: number;
   begin_date: string;
   end_date: string;
-  n_particles: number;
+  /** NUMPAR: upper limit on particles (released particles: /transport/particles) */
+  max_particles: number;
   domain: [number, number][];
   sources: TransportParticleSource[];
   output: TransportFileInfo;
@@ -2179,6 +2180,17 @@ export interface RootZoneParameterMap {
   max: number | null;
   land_uses: RootZoneLandUse[];
   categories: Record<string, string[]>;
+}
+
+export interface RootZoneParameterOptions {
+  land_uses: RootZoneLandUse[];
+  categories: Record<string, string[]>;
+}
+
+export async function fetchRootZoneParameterOptions(): Promise<RootZoneParameterOptions> {
+  const response = await fetch(`${API_BASE}/rootzone/parameter-options`);
+  if (!response.ok) throw new Error(`Failed to fetch root zone parameter options: ${response.statusText}`);
+  return response.json();
 }
 
 export async function fetchRootZoneParameterMap(
