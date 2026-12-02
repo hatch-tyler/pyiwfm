@@ -193,6 +193,38 @@ Fixed
 - Integration tests use the IWFM 2026.0.1848 sample model: new CNRA
   download, nested/any-depth archive layout, the official executables in
   ``SampleModel/Bin``, and a ``sample_simulation_main`` fixture.
+- **IWFM's PreProcessor could not read models saved by pyiwfm that have
+  streams or lakes.** The preprocessor writer used its own layouts:
+  ``NREACH`` / ``UPNODE`` instead of IWFM's StreamsSpec, which has
+  ``NRH``, ``NRTB``, the reach node table, the rating tables and
+  ``NSTRPINT``; and ``LAKEID`` instead of ``ID TYPDST DST NELAKE
+  IELAKE``. It also omitted the ``#4.0`` version line.
+
+  - Unchanged models now get the original stream and lake files copied
+    verbatim.
+  - Edited or programmatically built models are written in IWFM's v4.0
+    layout.
+  - Reach outflow destinations (stream node or lake) and the rating-table
+    factors (FACTLT, FACTQ, TUNIT) are now kept on load.
+  - A loop bug that added only the first reach from the spec file is
+    fixed.
+- **Aquifer parameter edits were lost on save.** Models with a parametric
+  grid kept writing the original grid after ``set_aquifer_parameter``. The
+  edited node values are now written. The per-node layout used one line
+  per node where IWFM expects ``ID PKH PS PN PV PL`` followed by one row
+  per extra layer. Node values were also written next to the source's
+  conversion factors, which would have scaled them twice; unit factors
+  are now written.
+- ``add_observation_well`` / ``remove_observation_well`` now persist: the
+  groundwater writer writes the live hydrograph list, not the list
+  captured at load.
+- Subsidence parametric grids were written without the comment line IWFM
+  needs after the node range, so IWFM stopped with "Node ID number 0".
+- Saved models now include the DSS file their text time-series files refer
+  to (DSSFL, e.g. ``TSDATA_IN.DSS``).
+- Roundtrip pipeline: it uses the executables shipped in
+  ``SampleModel/Bin``, and creates ``Results/`` in the baseline copy so
+  IWFM can write its outputs.
 - Budget column widths (``iColWidth``) with the wrong length or garbage
   values are dropped. Official IWFM 2026.0.1848 writes such lists for
   several tables, e.g. ``-1609490463`` in ``LWU_TO.hdf``.
@@ -234,6 +266,19 @@ Fixed
 
 Changed
 ~~~~~~~
+
+- **Executable downloads default to official IWFM 2026.0.1848.**
+
+  - ``IWFMExecutableManager`` (and ``pyiwfm run --download-executables``)
+    accepts both release layouts on the fork's GitHub: archives under
+    ``iwfm-<version>`` or ``v<version>`` tags, and loose executables
+    (DWR's official 2026 build).
+  - No official Linux build exists, so Linux reports how to use the
+    fork's build instead: ``IWFM_VERSION=2026.0.1848-rev1``, which reads
+    DSS-7 files only.
+- The viewer's transport summary reports the particle-tracking NUMPAR as
+  ``max_particles`` (a limit). ``/api/rootzone/parameter-options`` lists
+  the land uses that have root zone parameter data.
 
 - **Vectorised the calibration FE-interpolation hot paths** in
   ``calibration/results_extraction.py``,

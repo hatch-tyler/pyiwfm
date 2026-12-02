@@ -769,6 +769,7 @@ class IWFMModel:
             )
         arr[:, layer_idx] = values_arr
         self.mark_dirty("groundwater")
+        self.mark_dirty("aquifer_params")
 
     def set_aquifer_parameter_at(
         self,
@@ -808,6 +809,7 @@ class IWFMModel:
         layer_idx = to_index(layer, params.n_layers, kind="layer")
         params.get_array(param)[node_idx, layer_idx] = float(value)
         self.mark_dirty("groundwater")
+        self.mark_dirty("aquifer_params")
 
     def set_stratigraphy_from_thicknesses(
         self,

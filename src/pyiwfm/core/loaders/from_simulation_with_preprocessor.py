@@ -897,6 +897,11 @@ def load_from_simulation_with_preprocessor(
                             model.source_files["streams_spec"] = pp_config.streams_file
                             spec_reader = StreamSpecReader()
                             _nr, _nrt, reach_specs = spec_reader.read(pp_config.streams_file)
+                            if spec_reader.rating_factors is not None:
+                                model.metadata["stream_rating_factors"] = list(
+                                    spec_reader.rating_factors
+                                )
+                            add_reaches = not stream.reaches
                             for rs in reach_specs:
                                 # Enrich existing nodes with reach_id, gw_node,
                                 # bottom elevation, and rating tables
@@ -925,8 +930,8 @@ def load_from_simulation_with_preprocessor(
                                                 stages=np.array(stages, dtype=np.float64),
                                                 flows=np.array(flows, dtype=np.float64),
                                             )
-                            # Only add reaches if not already populated
-                            if not stream.reaches:
+                            # Only add reaches if none were populated before
+                            if add_reaches:
                                 stream.add_reach(
                                     StrmReach(
                                         id=rs.id,
@@ -936,6 +941,17 @@ def load_from_simulation_with_preprocessor(
                                         name=rs.name,
                                     )
                                 )
+                            # Outflow: > 0 stream node, < 0 lake, 0 boundary
+                            reach_obj = stream.reaches.get(rs.id)
+                            if (
+                                reach_obj is not None
+                                and reach_obj.outflow_destination is None
+                                and isinstance(rs.outflow_node, int)
+                            ):
+                                if rs.outflow_node > 0:
+                                    reach_obj.outflow_destination = ("stream", rs.outflow_node)
+                                elif rs.outflow_node < 0:
+                                    reach_obj.outflow_destination = ("lake", -rs.outflow_node)
                     except _COMPONENT_LOAD_EXCEPTIONS as e:
                         logger.warning(
                             "Could not enrich stream reaches from preprocessor: %s",

@@ -170,6 +170,43 @@ class TimeSeriesCopier:
             # Text -> Text, DSS -> DSS, or DSS -> Text: copy as-is
             shutil.copy2(source, dest)
             logger.debug("Copied TS file: %s -> %s", source, dest)
+            if not source_is_dss:
+                self._copy_referenced_dss(source)
+
+    def _copy_referenced_dss(self, source: Path) -> None:
+        """Copy the DSS file a text time-series file reads from (its DSSFL entry).
+
+        IWFM resolves DSSFL against the Simulation main file's directory, so
+        the DSS file is copied to the same relative place under the new
+        model's Simulation directory.
+        """
+        from pyiwfm.io.ascii.reader import is_comment_line, strip_inline_comment
+
+        src_main = self.model.source_files.get("simulation_main")
+        if not src_main:
+            return
+        src_wd = Path(src_main).parent
+        dst_wd = self.config.get_path("simulation_main").parent
+        try:
+            with open(source, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if is_comment_line(line):
+                        continue
+                    value, _ = strip_inline_comment(line)
+                    name = value.strip()
+                    if not name.lower().endswith(".dss"):
+                        continue
+                    rel = Path(name.replace("\\", "/"))
+                    if rel.is_absolute():
+                        return  # still valid from the new model
+                    src_dss, dst_dss = src_wd / rel, dst_wd / rel
+                    if src_dss.exists() and not dst_dss.exists():
+                        dst_dss.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_dss, dst_dss)
+                        logger.debug("Copied DSS file: %s -> %s", src_dss, dst_dss)
+                    return
+        except OSError as exc:
+            logger.warning("Could not check %s for a DSS file: %s", source, exc)
 
     def _convert_text_to_dss(
         self,

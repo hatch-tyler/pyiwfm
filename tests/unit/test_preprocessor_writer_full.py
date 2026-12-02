@@ -383,9 +383,12 @@ class TestPreProcessorWriterWriteStreamConfig:
         path = writer.write_stream_config()
 
         content = path.read_text()
+        # IWFM StreamsSpec layout (what PreProcessor reads)
+        assert content.startswith("#4.0")
         assert "STREAM CONFIGURATION FILE" in content
-        assert "NREACH" in content
-        assert "NSTRMNODE" in content
+        assert "/ NRH" in content
+        assert "/ NRTB" in content
+        assert "/ NSTRPINT" in content
 
     def test_write_stream_config_no_streams(self, config: PreProcessorFileConfig) -> None:
         """Test write_stream_config with no streams."""
@@ -442,8 +445,9 @@ class TestPreProcessorWriterWriteLakeConfig:
 
         content = path.read_text()
         assert "LAKE CONFIGURATION FILE" in content
-        assert "NLAKES" in content
-        assert "LAKEID" in content
+        assert "/ NLAKE" in content
+        # ID TYPDST DST NELAKE IELAKE(1), then one element per line
+        assert "     1      0      0      3      10" in content
 
     def test_write_lake_config_no_lakes(self, config: PreProcessorFileConfig) -> None:
         """Test write_lake_config with no lakes."""
@@ -457,7 +461,7 @@ class TestPreProcessorWriterWriteLakeConfig:
         # Should have NLAKES = 0
         lines = content.split("\n")
         nlakes_line = [
-            line for line in lines if "NLAKES" in line and not line.strip().startswith("C")
+            line for line in lines if "/ NLAKE" in line and not line.strip().startswith("C")
         ]
         assert len(nlakes_line) > 0
         assert "0" in nlakes_line[0]

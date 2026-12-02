@@ -189,6 +189,9 @@ def _write_parametric_grids(f: TextIO, config: SubsidenceConfig) -> None:
     for grid in config.parametric_grids:
         # Node range string
         f.write(f"   {grid.node_range_str}\n")
+        # IWFM's ReadCharacterUntilComment reads node-range lines until a
+        # comment line; without it NDP is taken as another node range.
+        f.write("C\n")
 
         # NDP, NEP
         _write_value(f, grid.n_nodes, "NDP")

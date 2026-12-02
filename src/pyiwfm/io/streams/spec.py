@@ -71,6 +71,9 @@ class StreamSpecReader:
 
     def __init__(self) -> None:
         self._line_num = 0
+        #: Rating-table header as read: (FACTLT, FACTQ, TUNIT); values in
+        #: ``node_rating_tables`` are as written in the file (unscaled)
+        self.rating_factors: tuple[float, float, str] | None = None
 
     def read(self, filepath: Path | str) -> tuple[int, int, list[StreamReachSpec]]:
         """
@@ -233,11 +236,19 @@ class StreamSpecReader:
 
         # Read FACTLT, FACTQ, TUNIT header values
         try:
-            self._next_data_line(f)  # FACTLT
-            self._next_data_line(f)  # FACTQ
-            self._next_data_line(f)  # TUNIT
+            factlt = self._next_data_line(f)  # FACTLT
+            factq = self._next_data_line(f)  # FACTQ
+            tunit = self._next_data_line(f)  # TUNIT
         except FileFormatError:
             return  # No rating table section found
+        try:
+            self.rating_factors = (
+                float(factlt.split()[0]),
+                float(factq.split()[0]),
+                tunit.split()[0] if tunit.split() else "",
+            )
+        except (ValueError, IndexError):
+            self.rating_factors = None
 
         # Read rating data for each stream node
         total_nodes = sum(rs.n_nodes for rs in reach_specs)

@@ -186,6 +186,8 @@ def load_from_preprocessor(
                                 downstream_node=rs.node_ids[-1] if rs.node_ids else 0,
                                 nodes=list(rs.node_ids),
                                 name=rs.name,
+                                # > 0 stream node, < 0 lake, 0 boundary
+                                outflow_destination=_reach_outflow(rs.outflow_node),
                             )
                         )
                 except Exception:
@@ -223,3 +225,10 @@ def load_from_preprocessor(
     _resolve_stream_node_coordinates(model)
     _finalize_collected_errors(model, strict)
     return model
+
+
+def _reach_outflow(value: object) -> tuple[str, int] | None:
+    """IWFM reach outflow code: > 0 stream node, < 0 lake, 0 boundary."""
+    if not isinstance(value, int) or value == 0:
+        return None
+    return ("stream", value) if value > 0 else ("lake", -value)

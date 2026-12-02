@@ -332,7 +332,14 @@ class GWComponentWriter(TemplateWriter):
         lines.append(f"    {cfg.debug_flag}                           / KDEB")
 
         # ── Hydrograph output ──────────────────────────────
-        hyd_locs = cfg.hydrograph_locations
+        # The live list (so add/remove_observation_well() persist) when it is
+        # populated or groundwater was edited; otherwise the file's list.
+        live_locs = getattr(gw, "hydrograph_locations", None) if gw is not None else None
+        edited = "groundwater" in getattr(self.model, "_dirty", set())
+        if isinstance(live_locs, list) and (bool(live_locs) or edited):
+            hyd_locs = list(live_locs)
+        else:
+            hyd_locs = cfg.hydrograph_locations
         lines.append(f"    {len(hyd_locs)}                          / NOUTH")
         lines.append(f"    {cfg.coord_factor}                      / FACTXY")
         lines.append(_val(raw.get("hydout", ""), "GWHYDOUTFL"))
@@ -369,18 +376,29 @@ class GWComponentWriter(TemplateWriter):
             )
 
         # ── Aquifer parameters ────────────────────────────
-        ngroup = cfg.n_param_groups
+        # Replay the source's parametric grid only while the parameters are
+        # unchanged; after set_aquifer_parameter*() write the node values.
+        # Node values are stored with FKH/FS/... already applied, so the
+        # per-node form is written with unit conversion factors.
+        params_changed = "aquifer_params" in getattr(self.model, "_dirty", set())
+        use_parametric = (
+            cfg.n_param_groups > 0 and bool(cfg.parametric_grids) and not params_changed
+        )
+        ngroup = cfg.n_param_groups if use_parametric else 0
         lines.append(f"         {ngroup}                      / NGROUP")
 
         # Conversion factors (single line with 6 values: FX FKH FS FN FV FL)
-        lines.append(f"  {cfg.aq_factors_line}")
+        if use_parametric:
+            lines.append(f"  {cfg.aq_factors_line}")
+        else:
+            lines.append("  1.0      1.0      1.0      1.0      1.0      1.0")
 
         # Time units
         lines.append(f"    {cfg.aq_time_unit_kh:<24}/ TUNITKH")
         lines.append(f"    {cfg.aq_time_unit_v:<24}/ TUNITV")
         lines.append(f"    {cfg.aq_time_unit_l:<24}/ TUNITL")
 
-        if ngroup > 0 and cfg.parametric_grids:
+        if use_parametric:
             # Parametric grid format: replay raw data
             for grid in cfg.parametric_grids:
                 lines.append(f"   {grid.node_range_str}")
@@ -405,7 +423,6 @@ class GWComponentWriter(TemplateWriter):
                 params = gw.aquifer_params
                 for node_idx in range(n_nodes):
                     node_id = node_idx + 1
-                    line_str = f"    {node_id:<5}"
                     for layer in range(n_layers):
                         kh = params.kh[node_idx, layer] if params.kh is not None else 1.0
                         ss = (
@@ -424,8 +441,12 @@ class GWComponentWriter(TemplateWriter):
                             else 0.1
                         )
                         kv = params.kv[node_idx, layer] if params.kv is not None else 0.1
-                        line_str += f"  {kh:10.4f}  {ss:12.6e}  {sy:8.4f}  {akv:10.4f}  {kv:10.4f}"
-                    lines.append(line_str)
+                        # IWFM per-node layout: 'ID PKH PS PN PV PL' for
+                        # layer 1, then 'PKH PS PN PV PL' per further layer
+                        prefix = f"    {node_id:<5}" if layer == 0 else "         "
+                        lines.append(
+                            f"{prefix}  {kh:14.8g}  {ss:14.8g}  {sy:14.8g}  {akv:14.8g}  {kv:14.8g}"
+                        )
 
         # ── Kh anomaly ────────────────────────────────────
         n_kh = len(cfg.kh_anomalies)

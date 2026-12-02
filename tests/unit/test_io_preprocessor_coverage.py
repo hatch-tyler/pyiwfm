@@ -290,9 +290,12 @@ class TestPreProcessorWriterClass:
         filepath = writer.write_stream_config()
 
         content = filepath.read_text()
+        # IWFM StreamsSpec layout (what PreProcessor reads)
+        assert content.startswith("#4.0")
         assert "STREAM CONFIGURATION FILE" in content
-        assert "NREACH" in content
-        assert "NSTRMNODE" in content
+        assert "/ NRH" in content
+        assert "/ NRTB" in content
+        assert "/ NSTRPINT" in content
 
     def test_write_stream_config_no_streams(self, tmp_path: Path) -> None:
         """Test write_stream_config when streams is None."""
@@ -315,9 +318,9 @@ class TestPreProcessorWriterClass:
         filepath = writer.write_lake_config()
 
         content = filepath.read_text()
+        assert content.startswith("#4.0")
         assert "LAKE CONFIGURATION FILE" in content
-        assert "NLAKES" in content
-        assert "Test Lake" in content
+        assert "/ NLAKE" in content  # IWFM layout: no lake names in this file
 
     def test_write_lake_config_no_lakes(self, tmp_path: Path) -> None:
         """Test write_lake_config when lakes is None."""

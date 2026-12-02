@@ -256,3 +256,55 @@ class TestVerifyExecutables:
         results = mgr.verify_executables(exes)
 
         assert results["preprocessor"] is False
+
+
+class TestReleaseLayouts:
+    """Official releases (loose executables) and fork releases (v<ver> tags)."""
+
+    def test_release_tags(self) -> None:
+        from pyiwfm.runner.executables import _release_tags
+
+        assert _release_tags("2026.0.1848") == ["iwfm-2026.0.1848", "v2026.0.1848"]
+        assert _release_tags("2026.0.1848-rev1")[0] == "v2026.0.1848-rev1"
+
+    @patch("pyiwfm.runner.executables._detect_platform", return_value="Windows")
+    @patch("pyiwfm.runner.executables.find_iwfm_executables")
+    @patch("pyiwfm.runner.executables.urllib.request.urlretrieve")
+    def test_loose_executables_when_no_archive(
+        self,
+        mock_urlretrieve: MagicMock,
+        mock_find: MagicMock,
+        mock_platform: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        import urllib.error
+
+        def fake(url: str, target: str) -> None:
+            if url.endswith(".zip") or "IWFM_C_x64.dll" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+            Path(target).write_bytes(b"x")
+
+        mock_urlretrieve.side_effect = fake
+        exes = MagicMock()
+        exes.preprocessor = tmp_path / "PreProcessor_x64.exe"
+        exes.simulation = tmp_path / "Simulation_x64.exe"
+        mock_find.return_value = exes
+
+        mgr = IWFMExecutableManager(version="2026.0.1848")
+        assert mgr.download_from_github(dest=tmp_path) is exes
+        urls = [c.args[0] for c in mock_urlretrieve.call_args_list]
+        assert urls[0].endswith("/iwfm-2026.0.1848/IWFM-2026.0.1848-Windows-x64-Release.zip")
+        assert any(u.endswith("/iwfm-2026.0.1848/Simulation_x64.exe") for u in urls)
+        assert (tmp_path / "PreProcessor_x64.exe").exists()
+
+    @patch("pyiwfm.runner.executables._detect_platform", return_value="Linux")
+    @patch("pyiwfm.runner.executables.urllib.request.urlretrieve")
+    def test_linux_without_official_build(
+        self, mock_urlretrieve: MagicMock, mock_platform: MagicMock, tmp_path: Path
+    ) -> None:
+        import urllib.error
+
+        mock_urlretrieve.side_effect = urllib.error.HTTPError("u", 404, "Not Found", {}, None)  # type: ignore[arg-type]
+        mgr = IWFMExecutableManager(version="2026.0.1848")
+        with pytest.raises(RuntimeError, match="IWFM_VERSION=2026.0.1848-rev1"):
+            mgr.download_from_github(dest=tmp_path)

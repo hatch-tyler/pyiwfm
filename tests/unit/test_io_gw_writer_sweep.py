@@ -187,8 +187,10 @@ class TestRenderGWMainRoundtripPerNodeParams:
         output_path = writer.write_main()
 
         content = output_path.read_text()
-        # Should have aquifer parameter values
-        assert "10.0000" in content
+        # Aquifer parameters per node, one row per layer:
+        # 'ID PKH PS PN PV PL', then 'PKH PS PN PV PL'
+        aq_rows = [ln.split() for ln in content.splitlines() if len(ln.split()) in (5, 6)]
+        assert any(r[:2] == ["1", "10"] for r in aq_rows)
         # Should have initial heads from cfg.initial_heads
         assert "75.0000" in content
 
