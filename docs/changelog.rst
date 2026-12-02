@@ -36,6 +36,36 @@ Added
   groundwater budget had one.
 - ``pyiwfm.io.budget.build_water_balance`` builds the model-wide flows
   between components that the viewer's Sankey diagram draws.
+- **Root zone v4.13 land-use files** (P1 of the IWFM 2026 work). Before
+  this, pyiwfm could not read v4.13 non-ponded, ponded, urban or
+  native/riparian files. The v4.x readers and writers now handle:
+
+  - ponded NRICE / NREFUGE with their crop codes;
+  - native/riparian NNTV / NRPN with codes and per-category root depths,
+    curve numbers and pointers;
+  - crop/habitat coefficient (ICCFF) column pointers;
+  - ponded application water with one column per crop.
+- **Initial abstraction** (the SCS curve-number lambda, IWFM default 0.2):
+
+  - the optional FIA section of v4.13 ag files;
+  - the urban and native/riparian IA columns, which IWFM detects from the
+    column count for v4.1–v4.13.
+
+  ``effective_*_initial_abstraction`` return the values IWFM actually
+  uses: urban IA ≤ 0 and native IA < 0 fall back to 0.2.
+- **Root-depth scaling factors** (v4.1–v4.13) in all four land-use files.
+  As in IWFM, a missing, short or malformed table means no scaling, and
+  ``IE = 0`` or a duplicate element is an error.
+- Warnings for inputs IWFM accepts but that are probably mistakes:
+
+  - IA outside [0, 1);
+  - scaling factors ≤ 0;
+  - FIA other than 0 or 1;
+  - curve numbers outside 0–100 (IWFM 2026 rejects these);
+  - a curve number of 0.
+
+  The model loader passes the root zone version to the land-use readers.
+  ``LineBuffer`` gains ``tell()`` / ``seek()``.
 
 - **Numba JIT kernel for the calibration FE-interpolation hot path**.
   New ``pyiwfm.calibration._kernels`` module hosts both a pure-numpy
@@ -68,6 +98,11 @@ Fixed
 - Integration tests use the IWFM 2026.0.1848 sample model: new CNRA
   download, nested/any-depth archive layout, the official executables in
   ``SampleModel/Bin``, and a ``sample_simulation_main`` fixture.
+- **v4.x non-ponded and ponded ag files written by pyiwfm could not be
+  read by IWFM** when NBCROP = 0. IWFM always reads the two budget-file
+  lines (``CLWUBUDFL``, ``CRZBUDFL``), and the writer left them out. The
+  reader now consumes them as IWFM does, and the writer always writes them.
+  Column pointer tables are written as integers.
 - **Budget HDF attributes were partly ignored.** IWFM writes
   ``LocationData1%``-prefixed keys even when a file has a single
   location-data block, and the reader only looked for the prefix when there

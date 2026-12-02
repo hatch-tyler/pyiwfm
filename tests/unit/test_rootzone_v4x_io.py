@@ -516,6 +516,9 @@ def _write_nonponded_file(path: Path, n_elements: int = 2, n_crops: int = 2) -> 
     lines.append("   crop_areas.dat                              / AREA_FILE")
     # NBudgetCrops
     lines.append("   0                                           / NBUDGETCROPS")
+    # IWFM reads both budget file lines even when NBCROP = 0
+    lines.append("                                               / CLWUBUDFL")
+    lines.append("                                               / CRZBUDFL")
     # Root depth fractions file
     lines.append("   rootfrac.dat                                / ROOT_FRAC_FILE")
     # Root depth factor
@@ -694,6 +697,8 @@ def _write_ponded_file(path: Path, n_elements: int = 2) -> None:
         "C  Ponded crop file",
         "   ponded_areas.dat                            / AREA_FILE",
         "   0                                           / NBUDGETCROPS",
+        "                                               / CLWUBUDFL",
+        "                                               / CRZBUDFL",
         "   1.0                                         / ROOT_DEPTH_FACTOR",
     ]
     # 5 root depths

@@ -1232,7 +1232,9 @@ def load_from_simulation_with_preprocessor(
 
                         if rz_config.nonponded_crop_file and rz_config.nonponded_crop_file.exists():
                             try:
-                                reader = NonPondedCropReaderV4x(n_elements=n_elements)
+                                reader = NonPondedCropReaderV4x(
+                                    n_elements=n_elements, version=rz_config.version
+                                )
                                 rootzone.nonponded_config = reader.read(
                                     rz_config.nonponded_crop_file,
                                     base_dir,
@@ -1245,7 +1247,9 @@ def load_from_simulation_with_preprocessor(
 
                         if rz_config.ponded_crop_file and rz_config.ponded_crop_file.exists():
                             try:
-                                ponded_reader = PondedCropReaderV4x(n_elements=n_elements)
+                                ponded_reader = PondedCropReaderV4x(
+                                    n_elements=n_elements, version=rz_config.version
+                                )
                                 rootzone.ponded_config = ponded_reader.read(
                                     rz_config.ponded_crop_file, base_dir
                                 )
@@ -1257,7 +1261,9 @@ def load_from_simulation_with_preprocessor(
 
                         if rz_config.urban_file and rz_config.urban_file.exists():
                             try:
-                                urban_reader = UrbanReaderV4x(n_elements=n_elements)
+                                urban_reader = UrbanReaderV4x(
+                                    n_elements=n_elements, version=rz_config.version
+                                )
                                 rootzone.urban_config = urban_reader.read(
                                     rz_config.urban_file, base_dir
                                 )
@@ -1269,7 +1275,9 @@ def load_from_simulation_with_preprocessor(
 
                         if rz_config.native_veg_file and rz_config.native_veg_file.exists():
                             try:
-                                nr_reader = NativeRiparianReaderV4x(n_elements=n_elements)
+                                nr_reader = NativeRiparianReaderV4x(
+                                    n_elements=n_elements, version=rz_config.version
+                                )
                                 rootzone.native_riparian_config = nr_reader.read(
                                     rz_config.native_veg_file,
                                     base_dir,
@@ -1305,7 +1313,12 @@ def load_from_simulation_with_preprocessor(
                         p_cfg = rootzone.ponded_config
                         for i, depth in enumerate(p_cfg.root_depths):
                             crop_id = crop_id_offset + i + 1
-                            name = _PONDED_NAMES[i] if i < len(_PONDED_NAMES) else f"PONDED_{i + 1}"
+                            if i < len(p_cfg.crop_codes):
+                                name = p_cfg.crop_codes[i]  # v4.13
+                            elif i < len(_PONDED_NAMES):
+                                name = _PONDED_NAMES[i]
+                            else:
+                                name = f"PONDED_{i + 1}"
                             rootzone.add_crop_type(
                                 CropType(id=crop_id, name=name, root_depth=depth)
                             )

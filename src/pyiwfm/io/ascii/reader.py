@@ -308,6 +308,14 @@ class LineBuffer:
         if self._pos > 0:
             self._pos -= 1
 
+    def tell(self) -> int:
+        """Current position (index of the next line to read)."""
+        return self._pos
+
+    def seek(self, pos: int) -> None:
+        """Restore a position returned by :meth:`tell` (Fortran ``BACKSPACE``)."""
+        self._pos = max(0, min(pos, len(self._lines)))
+
     def next_data(self) -> str:
         """Return next non-comment data value (inline comment stripped).
 
