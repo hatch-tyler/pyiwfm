@@ -31,6 +31,7 @@ from pyiwfm.visualization.webapi.routes import (
     slices_router,
     small_watersheds_router,
     streams_router,
+    transport_router,
     unsaturated_zone_router,
     zbudgets_router,
 )
@@ -102,6 +103,7 @@ def create_app(
     app.include_router(unsaturated_zone_router)
     app.include_router(zbudgets_router)
     app.include_router(diagnostics_router)
+    app.include_router(transport_router)
 
     static_dir = Path(__file__).parent / "static"
     if static_dir.exists():

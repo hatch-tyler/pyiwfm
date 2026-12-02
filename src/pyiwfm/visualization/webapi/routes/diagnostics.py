@@ -675,11 +675,40 @@ def get_summary() -> dict[str, Any]:
         "max_iterations": convergence_data["max_iterations"],
         "avg_iterations": convergence_data["avg_iterations"],
         "total_timesteps": convergence_data["total_timesteps"],
+        "supply_adjustment_limit_count": len(result.supply_adjustment_limits),
+        "diversions_held": result.diversions_held,
         "spatial_summary": {
             "nodes": {str(k): v for k, v in spatial["nodes"].items()},
             "elements": {str(k): v for k, v in spatial["elements"].items()},
             "reaches": {str(k): v for k, v in spatial["reaches"].items()},
         },
+    }
+
+
+@router.get("/supply-adjustment")
+def get_supply_adjustment() -> dict[str, Any]:
+    """Time steps where supply adjustment hit MXITERSP with demand unmet.
+
+    These warnings and the held-diversions note are written by the IWFM fork
+    2026.0.1848.rev; official IWFM ends such steps silently.
+    """
+    result = _get_diagnostics_result()
+    if result is None:
+        return {"has_diagnostics": False, "diversions_held": False, "limits": []}
+    return {
+        "has_diagnostics": True,
+        "diversions_held": result.diversions_held,
+        "limits": [
+            {
+                "timestep": r.timestep_index,
+                "date": r.date,
+                "max_iterations": r.max_iterations,
+                "shortage_locations": r.shortage_locations,
+                "shortage_total": r.shortage_total,
+                "text": r.text,
+            }
+            for r in result.supply_adjustment_limits
+        ],
     }
 
 

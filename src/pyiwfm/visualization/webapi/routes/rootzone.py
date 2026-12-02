@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import numpy as np
 from fastapi import APIRouter, HTTPException, Path, Query
 
 from pyiwfm.visualization.webapi.config import model_state, require_model
@@ -419,3 +420,76 @@ def get_soil_params(
         "precip_column": sp.precip_column,
         "precip_factor": sp.precip_factor,
     }
+
+
+@router.get("/parameter-map")
+def get_parameter_map(
+    quantity: str = Query(default="initial_abstraction"),
+    land_use: str = Query(default="nonponded"),
+    index: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """Per-element root zone parameter as IWFM uses it (v4.x land-use files).
+
+    ``quantity``: ``initial_abstraction`` (IWFM defaults applied),
+    ``root_depth_scaling`` (1.0 where not given) or ``curve_number``.
+    ``land_use``: ``nonponded``, ``ponded``, ``urban`` or ``native``;
+    ``index`` picks the crop or category.
+    """
+    model_state.require_loaded()
+    model = model_state.model
+    from pyiwfm.visualization.plot_rootzone import LAND_USES, QUANTITIES, rootzone_element_values
+
+    if quantity not in QUANTITIES:
+        raise HTTPException(status_code=400, detail=f"quantity must be one of {QUANTITIES}")
+    if land_use not in LAND_USES:
+        raise HTTPException(status_code=400, detail=f"land_use must be one of {LAND_USES}")
+    available, labels = _land_use_categories(model)
+    try:
+        values = rootzone_element_values(model, quantity, land_use, index)  # type: ignore[arg-type]
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    assert model is not None and model.mesh is not None
+    ids = sorted(model.mesh.elements)
+    finite = values[np.isfinite(values)]
+    return {
+        "quantity": quantity,
+        "land_use": land_use,
+        "index": index,
+        "element_ids": ids,
+        "values": [None if not np.isfinite(v) else float(v) for v in values],
+        "min": float(finite.min()) if finite.size else None,
+        "max": float(finite.max()) if finite.size else None,
+        "land_uses": available,
+        "categories": labels,
+    }
+
+
+def _land_use_categories(model: Any) -> tuple[list[str], dict[str, list[str]]]:
+    rz = getattr(model, "rootzone", None)
+    out: list[str] = []
+    labels: dict[str, list[str]] = {}
+    if rz is None:
+        return out, labels
+    np_cfg = getattr(rz, "nonponded_config", None)
+    if np_cfg is not None and hasattr(np_cfg, "curve_numbers"):
+        out.append("nonponded")
+        labels["nonponded"] = list(getattr(np_cfg, "crop_codes", []))
+    p_cfg = getattr(rz, "ponded_config", None)
+    if p_cfg is not None and hasattr(p_cfg, "curve_numbers"):
+        out.append("ponded")
+        labels["ponded"] = list(getattr(p_cfg, "crop_codes", [])) or [
+            "RICE_FL",
+            "RICE_NFL",
+            "RICE_NDC",
+            "REFUGE_SL",
+            "REFUGE_PR",
+        ]
+    u_cfg = getattr(rz, "urban_config", None)
+    if u_cfg is not None and hasattr(u_cfg, "element_data"):
+        out.append("urban")
+        labels["urban"] = ["URBAN"]
+    n_cfg = getattr(rz, "native_riparian_config", None)
+    if n_cfg is not None and hasattr(n_cfg, "element_data"):
+        out.append("native")
+        labels["native"] = list(getattr(n_cfg, "veg_codes", [])) or ["NATIVE", "RIPARIAN"]
+    return out, labels

@@ -470,6 +470,11 @@ class SimulationReader:
                         f"Error parsing value: '{value}'", line_number=line_num
                     ) from e
 
+        # A blank file slot (e.g. "/12:" with no name) means "not used", not
+        # the current directory.
+        for name, val in vars(config).items():
+            if isinstance(val, Path) and str(val) in ("", "."):
+                setattr(config, name, None)
         return config
 
     def _parse_config_line(self, config: SimulationConfig, value: str, desc: str) -> None:
