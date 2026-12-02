@@ -1457,6 +1457,8 @@ export interface WaterBalanceData {
     value: number;
     label: string;
   }>;
+  /** Location each budget was totalled over, keyed by budget type */
+  basis?: Record<string, string>;
 }
 
 export async function fetchWaterBalance(): Promise<WaterBalanceData> {
@@ -1895,6 +1897,8 @@ export interface BudgetSanityCheckResult {
   n_violations: number;
   max_percent_error: number;
   mean_percent_error: number;
+  /** 'titles' (IWFM (+)/(-)/(=) markers), 'keywords', 'explicit', or 'none' (not a mass balance) */
+  method?: 'titles' | 'keywords' | 'explicit' | 'none';
 }
 
 export async function fetchBudgetSanityCheck(

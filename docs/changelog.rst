@@ -26,6 +26,16 @@ Added
   integrated-water-flow-model fork 2026.0.1848.rev) are accepted.
   KOPTDV is validated against {0, 1, 10, 11, 110, 111}, and 100 / 101 are
   rejected with "use 110 or 111".
+- **Full IWFM budget column titles.** ``BudgetReader.get_column_titles()``
+  returns the titles IWFM prints in its budget tables, with the balance
+  markers ``(+)``, ``(-)`` and ``(=)``. ``get_column_headers()`` still
+  returns the short DSS names (``BEGIN_STORAGE``, ``AG_BGN_MS_STOR``).
+- **Storage Change charts for more budgets** in the viewer: each root zone
+  land use (soil moisture plus pond storage, reported separately since
+  IWFM 2026), lakes and the unsaturated zone. Previously only the
+  groundwater budget had one.
+- ``pyiwfm.io.budget.build_water_balance`` builds the model-wide flows
+  between components that the viewer's Sankey diagram draws.
 
 - **Numba JIT kernel for the calibration FE-interpolation hot path**.
   New ``pyiwfm.calibration._kernels`` module hosts both a pure-numpy
@@ -58,6 +68,36 @@ Fixed
 - Integration tests use the IWFM 2026.0.1848 sample model: new CNRA
   download, nested/any-depth archive layout, the official executables in
   ``SampleModel/Bin``, and a ``sample_simulation_main`` fixture.
+- **Budget HDF attributes were partly ignored.** IWFM writes
+  ``LocationData1%``-prefixed keys even when a file has a single
+  location-data block, and the reader only looked for the prefix when there
+  were several. Column types and widths were therefore never read from IWFM
+  budget files. As a result ``get_dataframe(area_factor=...)`` scaled area
+  columns (``AG_AREA``) by the volume factor. Both are now read.
+- **Budget mass-balance check** (``check_budget_balance``, the viewer's
+  sanity check):
+
+  - It now uses IWFM's ``(+)``/``(-)``/``(=)`` markers and reproduces
+    IWFM's own Discrepancy column to round-off for every budget. Before,
+    ``Beginning Storage`` and ``Ending Storage`` matched no Begin/End
+    pattern and were summed rather than differenced. Only one storage pair
+    was supported, which broke the root zone budget with its several pairs.
+  - ``Diversion Spills`` is counted as an inflow; it was taken as an
+    outflow.
+  - Budgets that are not mass balances (land & water use, diversion
+    details) report ``method="none"`` instead of 100 % errors.
+  - The keyword fallback handles any number of storage pairs.
+- **Water balance Sankey** (``/api/budgets/water-balance``):
+
+  - It reads each budget's sign markers and draws every flow between two
+    components once, from the receiving budget. Negative net terms are
+    drawn in reverse.
+  - It uses the model-wide location (``ENTIRE MODEL AREA``) or sums all
+    locations. Before, it used the first subregion only.
+  - ``GW Return Flow`` is no longer matched as ``Return Flow``, and
+    diversion spills flow into the streams.
+  - Areas, storage, discrepancy and other non-flow columns are no longer
+    drawn as flows.
 
 Changed
 ~~~~~~~

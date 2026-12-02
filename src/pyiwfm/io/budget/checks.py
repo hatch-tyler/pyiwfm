@@ -4,6 +4,15 @@ This module provides utilities for verifying mass balance closure in IWFM
 budget output.  Given a :class:`BudgetReader`, it classifies columns as
 inflows, outflows, or storage changes and computes per-timestep discrepancies.
 
+When the budget file carries IWFM's full column titles (see
+:meth:`BudgetReader.get_column_titles`), classification follows IWFM's own
+balance markers: ``(+)`` terms are added, ``(-)`` terms subtracted, and each
+``Discrepancy (=)`` column closes one balance.  This handles budgets with
+several balances and several Begin/End storage pairs (e.g. the root zone
+budget's Ag moisture and pond storage plus Urban and Native&Riparian
+storage) and reproduces IWFM's discrepancy exactly.  Otherwise columns are
+classified by keyword.
+
 Example
 -------
 >>> from pyiwfm.io.budget import BudgetReader
@@ -29,6 +38,8 @@ if TYPE_CHECKING:
 # Keyword patterns used to auto-classify budget columns
 # -------------------------------------------------------------------
 _INFLOW_PATTERNS: list[re.Pattern[str]] = [
+    # Diversion spills re-enter the stream: an inflow, despite "diversion".
+    re.compile(r"spill", re.IGNORECASE),
     re.compile(r"inflow", re.IGNORECASE),
     re.compile(r"recharge", re.IGNORECASE),
     re.compile(r"\bgain\b", re.IGNORECASE),
@@ -74,9 +85,102 @@ _SKIP_PATTERNS: list[re.Pattern[str]] = [
 ]
 
 
+_SPILL_PATTERN = re.compile(r"spill", re.IGNORECASE)
+
+# Begin/End storage, in full titles ("Ag. Beginning Pond Storage (+)") or
+# short DSS names ("AG_BGN_MS_STOR", "BEGIN_STORAGE", "RZ_END_STOR").
+_BEGIN_STORAGE_RE = re.compile(r"\b(begin|beginning|bgn)\b.*\bstor", re.IGNORECASE)
+_END_STORAGE_RE = re.compile(r"\b(end|ending)\b.*\bstor", re.IGNORECASE)
+
+# IWFM column type codes for Begin/End storage volumes (f_iVLB / f_iVLE)
+_COLTYPE_BEGIN_STORAGE = 2
+_COLTYPE_END_STORAGE = 3
+
+_SIGN_RE = re.compile(r"\((\+|-|=)\)\s*$")
+
+
 def _matches_any(text: str, patterns: list[re.Pattern[str]]) -> bool:
     """Return True if *text* matches any of the compiled patterns."""
     return any(p.search(text) for p in patterns)
+
+
+def _words(name: str) -> str:
+    """Normalise a column name for word matching (``AG_BGN_STOR`` -> ``AG BGN STOR``)."""
+    return name.replace("_", " ")
+
+
+def _balance_sign(title: str) -> str | None:
+    """Return ``'+'``, ``'-'`` or ``'='`` from a title's trailing marker, else None."""
+    m = _SIGN_RE.search(title)
+    return m.group(1) if m else None
+
+
+def _is_begin_storage(name: str) -> bool:
+    return bool(_BEGIN_STORAGE_RE.search(_words(name)))
+
+
+def _is_end_storage(name: str) -> bool:
+    return bool(_END_STORAGE_RE.search(_words(name)))
+
+
+@dataclass
+class _Classification:
+    """Column indices taking part in the balance."""
+
+    inflow: list[int]
+    outflow: list[int]
+    begin_storage: list[int]
+    end_storage: list[int]
+    other_storage: list[int]
+    method: str  # "titles" (IWFM balance markers) or "keywords"
+
+
+def _classify_by_titles(
+    titles: list[str], column_types: list[int] | None = None
+) -> _Classification | None:
+    """Classify columns from IWFM's ``(+)``/``(-)``/``(=)`` balance markers.
+
+    Only the columns of segments closed by a ``... Discrepancy (=)`` column
+    take part; other ``(=)`` results (e.g. the small-watershed
+    ``Net Stream Inflow (=)``) are derived totals, not balances.  Unmarked
+    columns (areas, potential ET, cumulative subsidence) are informational.
+
+    Budgets whose titles define no discrepancy (land & water use, whose
+    ``(=)`` is a supply shortage; diversion details, with no markers) are not
+    mass balances: the result has no columns and method ``"none"``.
+    """
+    signs = [_balance_sign(t) for t in titles]
+    disc_ends = [i for i, t in enumerate(titles) if signs[i] == "=" and "discrepancy" in t.lower()]
+    if not any(s in ("+", "-") for s in signs) or (not disc_ends and "=" in signs):
+        return _Classification([], [], [], [], [], "none")
+
+    if disc_ends:
+        members: list[int] = []
+        start = 0
+        for end in disc_ends:
+            members.extend(range(start, end))
+            start = end + 1
+    else:
+        members = list(range(len(titles)))
+
+    cls = _Classification([], [], [], [], [], "titles")
+    types = column_types if column_types and len(column_types) == len(titles) else None
+    for i in members:
+        sign = signs[i]
+        if sign not in ("+", "-"):
+            continue
+        ctype = types[i] if types else None
+        if ctype == _COLTYPE_BEGIN_STORAGE or _is_begin_storage(titles[i]):
+            # Beginning storage is a (+) term; record it as storage so the
+            # report shows storage change rather than an inflow.
+            (cls.begin_storage if sign == "+" else cls.end_storage).append(i)
+        elif ctype == _COLTYPE_END_STORAGE or _is_end_storage(titles[i]):
+            (cls.end_storage if sign == "-" else cls.begin_storage).append(i)
+        elif sign == "+":
+            cls.inflow.append(i)
+        else:
+            cls.outflow.append(i)
+    return cls
 
 
 # -------------------------------------------------------------------
@@ -109,6 +213,9 @@ class BudgetSanityReport:
     max_percent_error: float
     mean_percent_error: float
     records: list[BalanceCheckResult] = field(default_factory=list)
+    # How columns were classified: "titles" (IWFM (+)/(-)/(=) markers),
+    # "keywords" (name patterns) or "explicit" (caller-supplied columns).
+    method: str = "keywords"
 
     def to_summary_dict(self) -> dict[str, Any]:
         """Serialize summary (without per-timestep records) for API."""
@@ -119,6 +226,7 @@ class BudgetSanityReport:
             "n_violations": self.n_violations,
             "max_percent_error": self.max_percent_error,
             "mean_percent_error": self.mean_percent_error,
+            "method": self.method,
         }
 
 
@@ -132,8 +240,8 @@ def _classify_columns(
     inflow_columns: list[str] | None = None,
     outflow_columns: list[str] | None = None,
     storage_column: str | None = None,
-) -> tuple[list[int], list[int], list[int]]:
-    """Classify columns into inflow, outflow, and storage indices.
+) -> _Classification:
+    """Classify columns into inflow, outflow, and storage indices by keyword.
 
     Parameters
     ----------
@@ -143,70 +251,72 @@ def _classify_columns(
         Explicit column names.  When *None* the function auto-detects by
         matching against keyword patterns.
     storage_column : str or None
-        Explicit storage column name.  Auto-detected when *None*.
+        Explicit storage-change column name (summed as the change in
+        storage).  Auto-detected when *None*.
 
     Returns
     -------
-    tuple of three ``list[int]``
-        (inflow_indices, outflow_indices, storage_indices)
+    _Classification
+        Every Begin/End storage pair found is used, so budgets with several
+        pairs (root zone moisture + pond storage per land use) balance.
     """
+    lower_map = {h.lower(): i for i, h in enumerate(headers)}
+    explicit_storage: list[int] | None = None
+    if storage_column is not None and storage_column.lower() in lower_map:
+        explicit_storage = [lower_map[storage_column.lower()]]
+
     if inflow_columns is not None and outflow_columns is not None:
-        lower_map = {h.lower(): i for i, h in enumerate(headers)}
-        in_idx = [lower_map[c.lower()] for c in inflow_columns if c.lower() in lower_map]
-        out_idx = [lower_map[c.lower()] for c in outflow_columns if c.lower() in lower_map]
-        stor_idx: list[int] = []
-        if storage_column is not None and storage_column.lower() in lower_map:
-            stor_idx = [lower_map[storage_column.lower()]]
-        return in_idx, out_idx, stor_idx
+        return _Classification(
+            inflow=[lower_map[c.lower()] for c in inflow_columns if c.lower() in lower_map],
+            outflow=[lower_map[c.lower()] for c in outflow_columns if c.lower() in lower_map],
+            begin_storage=[],
+            end_storage=[],
+            other_storage=explicit_storage or [],
+            method="explicit",
+        )
 
-    # Auto-detect
-    in_idx = []
-    out_idx = []
-    stor_idx = []
-    begin_storage_idx: int | None = None
-    end_storage_idx: int | None = None
-
+    cls = _Classification([], [], [], [], [], "keywords")
     for i, h in enumerate(headers):
         if _matches_any(h, _SKIP_PATTERNS):
             continue
 
-        # Check storage first (more specific patterns)
-        if re.search(r"begin storage", h, re.IGNORECASE):
-            begin_storage_idx = i
+        # Storage first (more specific patterns)
+        if _is_begin_storage(h):
+            cls.begin_storage.append(i)
             continue
-        if re.search(r"end storage", h, re.IGNORECASE):
-            end_storage_idx = i
+        if _is_end_storage(h):
+            cls.end_storage.append(i)
+            continue
+
+        # Spills are returned to the stream: inflow even though the name
+        # also contains "diversion".
+        if _SPILL_PATTERN.search(h):
+            cls.inflow.append(i)
             continue
 
         # Outflow patterns that are more specific must be checked before
         # the generic inflow patterns (e.g. "Tile Drain Outflow" should be
         # outflow, not inflow via "Tile Drain").
         if _matches_any(h, _OUTFLOW_PATTERNS):
-            out_idx.append(i)
+            cls.outflow.append(i)
             continue
 
         if _matches_any(h, _INFLOW_PATTERNS):
-            in_idx.append(i)
+            cls.inflow.append(i)
             continue
 
         if _matches_any(h, _STORAGE_PATTERNS):
-            stor_idx.append(i)
+            cls.other_storage.append(i)
             continue
 
-    # Use Begin/End Storage to compute storage change if both are present
-    if begin_storage_idx is not None and end_storage_idx is not None:
-        stor_idx = [begin_storage_idx, end_storage_idx]
-    elif begin_storage_idx is not None:
-        stor_idx = [begin_storage_idx]
-    elif end_storage_idx is not None:
-        stor_idx = [end_storage_idx]
+    if explicit_storage is not None:
+        cls.begin_storage, cls.end_storage, cls.other_storage = [], [], explicit_storage
+    elif cls.begin_storage or cls.end_storage:
+        # Begin/End pairs define the change; a separate "change" column
+        # would double count it.
+        cls.other_storage = []
 
-    if storage_column is not None:
-        lower_map = {h.lower(): i for i, h in enumerate(headers)}
-        if storage_column.lower() in lower_map:
-            stor_idx = [lower_map[storage_column.lower()]]
-
-    return in_idx, out_idx, stor_idx
+    return cls
 
 
 # -------------------------------------------------------------------
@@ -272,12 +382,22 @@ def check_budget_balance(
     times_arr, values_arr = reader.get_values(location_index)
     n_timesteps = values_arr.shape[0]
 
-    in_idx, out_idx, stor_idx = _classify_columns(
-        headers,
-        inflow_columns=inflow_columns,
-        outflow_columns=outflow_columns,
-        storage_column=storage_column,
-    )
+    cls: _Classification | None = None
+    explicit = (
+        inflow_columns is not None and outflow_columns is not None
+    ) or storage_column is not None
+    if not explicit:
+        titles = _get_titles(reader, location_index, len(headers))
+        if titles is not None:
+            cls = _classify_by_titles(titles, _get_column_types(reader, location_index))
+    if cls is None:
+        cls = _classify_columns(
+            headers,
+            inflow_columns=inflow_columns,
+            outflow_columns=outflow_columns,
+            storage_column=storage_column,
+        )
+    in_idx, out_idx = cls.inflow, cls.outflow
 
     time_strings = _make_time_strings(reader, n_timesteps)
     location_name = (
@@ -295,16 +415,15 @@ def check_budget_balance(
         total_inflow = float(np.nansum(values_arr[t, in_idx])) if in_idx else 0.0
         total_outflow = float(np.nansum(values_arr[t, out_idx])) if out_idx else 0.0
 
-        # Storage change: End Storage - Begin Storage if both present,
-        # otherwise just sum the storage columns.
-        if len(stor_idx) == 2:
-            begin_val = float(values_arr[t, stor_idx[0]])
-            end_val = float(values_arr[t, stor_idx[1]])
-            storage_change = end_val - begin_val
-        elif stor_idx:
-            storage_change = float(np.nansum(values_arr[t, stor_idx]))
-        else:
-            storage_change = 0.0
+        # Storage change: sum of all End Storage minus sum of all Begin
+        # Storage (any number of pairs), plus any explicit change columns.
+        storage_change = 0.0
+        if cls.end_storage:
+            storage_change += float(np.nansum(values_arr[t, cls.end_storage]))
+        if cls.begin_storage:
+            storage_change -= float(np.nansum(values_arr[t, cls.begin_storage]))
+        if cls.other_storage:
+            storage_change += float(np.nansum(values_arr[t, cls.other_storage]))
 
         discrepancy = total_inflow - total_outflow - storage_change
 
@@ -346,7 +465,35 @@ def check_budget_balance(
         max_percent_error=max_pct,
         mean_percent_error=mean_pct,
         records=records,
+        method=cls.method,
     )
+
+
+def _get_titles(reader: BudgetReader, location_index: int, n_columns: int) -> list[str] | None:
+    """Full IWFM titles for *location_index*, or None if unavailable."""
+    getter = getattr(reader, "get_column_titles", None)
+    if getter is None:
+        return None
+    try:
+        titles = getter(location_index)
+    except (KeyError, IndexError, ValueError):
+        return None
+    if not isinstance(titles, list) or len(titles) != n_columns:
+        return None
+    return [str(t) for t in titles]
+
+
+def _get_column_types(reader: BudgetReader, location_index: int) -> list[int] | None:
+    """IWFM column type codes for *location_index*, or None if unavailable."""
+    try:
+        loc_data_list = reader.header.location_data
+        loc_data = loc_data_list[0] if len(loc_data_list) == 1 else loc_data_list[location_index]
+        types = list(loc_data.column_types)
+    except (AttributeError, IndexError, TypeError):
+        return None
+    if not types or not all(isinstance(t, (int, np.integer)) for t in types):
+        return None
+    return [int(t) for t in types]
 
 
 def check_all_budgets(

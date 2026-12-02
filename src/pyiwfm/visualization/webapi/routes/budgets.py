@@ -790,112 +790,14 @@ def get_water_balance() -> dict[str, Any]:
     if not available:
         raise HTTPException(status_code=404, detail="No budget data available")
 
-    # Collect total flows from each budget type
-    budget_totals: dict[str, dict[str, float]] = {}
+    from pyiwfm.io.budget.water_balance import COMPONENT_NAMES, build_water_balance
+
+    readers = {}
     for btype in available:
+        if btype not in COMPONENT_NAMES:
+            continue
         reader = model_state.get_budget_reader(btype)
-        if reader is None:
-            continue
-        try:
-            headers = reader.get_column_headers(0)
-            _, values_arr = reader.get_values(0)
-            totals = {}
-            for i, name in enumerate(headers):
-                val = _safe_float(abs(float(np.nansum(values_arr[:, i]))))
-                totals[name] = val if val is not None else 0.0
-            budget_totals[btype] = totals
-        except (KeyError, IndexError):
-            continue
+        if reader is not None:
+            readers[btype] = reader
 
-    # Build Sankey nodes and links
-    # Nodes represent components: GW, Stream, RootZone, Lake, etc.
-    node_names: list[str] = []
-    node_set: dict[str, int] = {}
-
-    def get_node_idx(name: str) -> int:
-        if name not in node_set:
-            node_set[name] = len(node_names)
-            node_names.append(name)
-        return node_set[name]
-
-    links: list[dict[str, Any]] = []
-
-    # Map common budget column names to Sankey flows
-    flow_mappings = {
-        "gw": {
-            "Deep Percolation": ("Root Zone", "Groundwater"),
-            "Stream Leakage": ("Streams", "Groundwater"),
-            "Pumping": ("Groundwater", "Pumping"),
-            "Net Subsurface Inflow": ("Boundary", "Groundwater"),
-            "Recharge": ("Surface", "Groundwater"),
-            "Lake Seepage": ("Lakes", "Groundwater"),
-            "Subsidence": ("Groundwater", "Subsidence"),
-        },
-        "stream": {
-            "Upstream Inflow": ("Upstream", "Streams"),
-            "Tributary Inflow": ("Tributaries", "Streams"),
-            "Downstream Outflow": ("Streams", "Downstream"),
-            "Diversion": ("Streams", "Diversions"),
-            "Return Flow": ("Return Flows", "Streams"),
-            "Stream-GW Interaction": ("Streams", "Groundwater"),
-            "Lake Inflow": ("Streams", "Lakes"),
-        },
-        "rootzone": {
-            "Precipitation": ("Precipitation", "Root Zone"),
-            "Applied Water": ("Applied Water", "Root Zone"),
-            "ET": ("Root Zone", "ET"),
-            "Deep Percolation": ("Root Zone", "Groundwater"),
-            "Runoff": ("Root Zone", "Surface Runoff"),
-        },
-    }
-
-    for btype, totals in budget_totals.items():
-        mappings = flow_mappings.get(btype, {})
-        for col_name, total_val in totals.items():
-            if total_val < 1e-6:
-                continue
-            # Check for partial match in mappings
-            matched = False
-            for pattern, (src, dst) in mappings.items():
-                if pattern.lower() in col_name.lower():
-                    links.append(
-                        {
-                            "source": get_node_idx(src),
-                            "target": get_node_idx(dst),
-                            "value": round(total_val, 1),
-                            "label": col_name,
-                        }
-                    )
-                    matched = True
-                    break
-            if not matched:
-                # Generic: attribute to the budget type component
-                component = {
-                    "gw": "Groundwater",
-                    "stream": "Streams",
-                    "rootzone": "Root Zone",
-                    "lake": "Lakes",
-                }.get(btype, btype.title())
-                if "inflow" in col_name.lower() or "in" == col_name[-2:].lower():
-                    links.append(
-                        {
-                            "source": get_node_idx(f"{col_name}"),
-                            "target": get_node_idx(component),
-                            "value": round(total_val, 1),
-                            "label": col_name,
-                        }
-                    )
-                else:
-                    links.append(
-                        {
-                            "source": get_node_idx(component),
-                            "target": get_node_idx(f"{col_name}"),
-                            "value": round(total_val, 1),
-                            "label": col_name,
-                        }
-                    )
-
-    return {
-        "nodes": node_names,
-        "links": links,
-    }
+    return build_water_balance(readers)

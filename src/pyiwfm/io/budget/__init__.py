@@ -17,6 +17,8 @@ The v1.x flat modules ``pyiwfm.io.budget``, ``pyiwfm.io.zbudget``,
 - :mod:`pyiwfm.io.budget.excel` — was ``budget_excel.py``.
 - :mod:`pyiwfm.io.budget.zone_excel` — was ``zbudget_excel.py``.
 - :mod:`pyiwfm.io.budget.pest` — was ``budget_pest.py``.
+- :mod:`pyiwfm.io.budget.water_balance` — model-wide flows between
+  components (web viewer Sankey).
 - :mod:`pyiwfm.io.budget._utils` — was ``budget_utils.py`` (private
   helpers, name-prefixed since the module is implementation detail).
 
@@ -65,6 +67,7 @@ from pyiwfm.io.budget.reader import (
     julian_to_datetime,
     parse_iwfm_datetime,
 )
+from pyiwfm.io.budget.water_balance import build_water_balance
 from pyiwfm.io.budget.zone_control import (
     ZBudgetControlConfig,
     ZBudgetOutputSpec,
@@ -105,6 +108,8 @@ __all__ = [
     "BudgetSanityReport",
     "check_all_budgets",
     "check_budget_balance",
+    # water_balance.py
+    "build_water_balance",
     # control.py
     "BudgetControlConfig",
     "BudgetOutputSpec",

@@ -103,6 +103,9 @@ class LocationData:
     n_columns: int = 0
     storage_units: int = 0
     column_headers: list[str] = field(default_factory=list)
+    # Full IWFM column titles with balance markers, e.g. "Pumping (-)".
+    # Empty when the file does not carry them.
+    column_titles: list[str] = field(default_factory=list)
     column_types: list[int] = field(default_factory=list)
     column_widths: list[int] = field(default_factory=list)
     dss_pathnames: list[str] = field(default_factory=list)
@@ -366,15 +369,26 @@ class BudgetReader:
             for i in range(n_loc_data):
                 loc_data = LocationData()
                 prefix = f"LocationData{i + 1}%" if n_loc_data > 1 else ""
+                # IWFM always writes "LocationData1%..." keys, even when
+                # there is a single location-data block.
+                always_prefix = f"LocationData{i + 1}%"
 
                 # Number of columns
-                for key in [f"{prefix}NDataColumns", "NDataColumns"]:
+                for key in [
+                    f"{prefix}NDataColumns",
+                    "NDataColumns",
+                    f"{always_prefix}NDataColumns",
+                ]:
                     val = _get(attrs_group, key)
                     if val is not None:
                         loc_data.n_columns = int(val)
                         break
 
-                # Column headers
+                # Column headers.  With a single location-data block the
+                # display headers keep coming from the unprefixed key or the
+                # DSS-path fallback below (short names such as BEGIN_STORAGE,
+                # which the viewer and exports key on); the sign-bearing full
+                # titles are kept separately in ``column_titles``.
                 for key in [f"{prefix}cFullColumnHeaders", "cFullColumnHeaders"]:
                     val = _get(attrs_group, key)
                     if val is not None:
@@ -383,19 +397,31 @@ class BudgetReader:
                             for h in val
                         ]
                         break
-
-                # Column types
-                for key in [f"{prefix}iDataColumnTypes", "iDataColumnTypes"]:
+                for key in [f"{always_prefix}cFullColumnHeaders", "cFullColumnHeaders"]:
                     val = _get(attrs_group, key)
                     if val is not None:
-                        loc_data.column_types = list(val)
+                        loc_data.column_titles = [
+                            h.decode().strip() if isinstance(h, bytes) else str(h).strip()
+                            for h in val
+                        ]
+                        break
+
+                # Column types
+                for key in [
+                    f"{prefix}iDataColumnTypes",
+                    "iDataColumnTypes",
+                    f"{always_prefix}iDataColumnTypes",
+                ]:
+                    val = _get(attrs_group, key)
+                    if val is not None:
+                        loc_data.column_types = [int(v) for v in val]
                         break
 
                 # Column widths
-                for key in [f"{prefix}iColWidth", "iColWidth"]:
+                for key in [f"{prefix}iColWidth", "iColWidth", f"{always_prefix}iColWidth"]:
                     val = _get(attrs_group, key)
                     if val is not None:
-                        loc_data.column_widths = list(val)
+                        loc_data.column_widths = [int(v) for v in val]
                         break
 
                 header.location_data.append(loc_data)
@@ -538,6 +564,7 @@ class BudgetReader:
                 loc_data.column_headers = []
                 for _ in range(loc_data.n_columns):
                     loc_data.column_headers.append(self._read_fortran_string(f, 100))
+                loc_data.column_titles = list(loc_data.column_headers)
 
                 # Column types
                 loc_data.column_types = list(self._read_fortran_int_array(f, loc_data.n_columns))
@@ -689,6 +716,44 @@ class BudgetReader:
             headers = headers[1:]
 
         return headers
+
+    def get_column_titles(self, location: str | int = 0) -> list[str] | None:
+        """
+        Get the full IWFM column titles for a location.
+
+        Unlike :meth:`get_column_headers` (which may return short DSS names
+        such as ``BEGIN_STORAGE``), these are the titles IWFM prints in its
+        text budget tables, including the balance markers: ``(+)`` for terms
+        added to the balance, ``(-)`` for terms subtracted, and ``(=)`` for
+        results (e.g. ``Discrepancy (=)``).  Columns without a marker are
+        informational and not part of the balance.
+
+        Parameters
+        ----------
+        location : str or int
+            Location name or index.
+
+        Returns
+        -------
+        list[str] or None
+            One title per data column, or ``None`` if the file does not carry
+            full titles or they do not line up with the data columns.
+        """
+        loc_idx = self.get_location_index(location)
+        if len(self.header.location_data) == 1:
+            loc_data = self.header.location_data[0]
+        else:
+            loc_data = self.header.location_data[loc_idx]
+
+        titles = [t.strip() for t in loc_data.column_titles]
+        if not titles:
+            return None
+        n_cols = loc_data.n_columns or len(self.get_column_headers(location))
+        if len(titles) == n_cols + 1 and titles[0].lower() == "time":
+            titles = titles[1:]
+        if len(titles) != n_cols:
+            return None
+        return titles
 
     def get_values(
         self,

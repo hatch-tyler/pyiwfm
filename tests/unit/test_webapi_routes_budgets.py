@@ -1582,7 +1582,10 @@ class TestGetWaterBalance:
                 [220.0, 120.0],
             ]
         )
+        # A single reach: with several reaches only the net of the routing
+        # terms is drawn (they also carry flow between reaches).
         reader = _make_mock_reader(
+            locations=["Reach 1"],
             headers=["Upstream Inflow", "Downstream Outflow"],
             values=(times, vals),
         )
@@ -1675,8 +1678,12 @@ class TestGetWaterBalance:
         source_idx = outflow_links[0]["source"]
         assert data["nodes"][source_idx] == "Groundwater"
 
-    def test_unmatched_flow_ending_in_in(self):
-        """Unmatched column ending with 'in' (last 2 chars) -> treated as inflow."""
+    def test_unclassified_column_is_not_a_flow(self):
+        """A column that is neither an inflow nor an outflow is not drawn.
+
+        (Previously any unmatched column became a link, including storage,
+        area and discrepancy columns.)
+        """
         model = _make_mock_model()
         model_state._model = model
 
@@ -1695,11 +1702,7 @@ class TestGetWaterBalance:
         resp = client.get("/api/budgets/water-balance")
         assert resp.status_code == 200
         data = resp.json()
-        links = [link for link in data["links"] if link["label"] == "Subsurface Drain"]
-        assert len(links) == 1
-        # Ends in "in" -> treated as inflow -> target is component
-        target_idx = links[0]["target"]
-        assert data["nodes"][target_idx] == "Groundwater"
+        assert [link for link in data["links"] if link["label"] == "Subsurface Drain"] == []
 
     def test_tiny_values_skipped(self):
         """Values < 1e-6 are skipped in water balance."""
@@ -1827,8 +1830,9 @@ class TestGetWaterBalance:
         # Nodes should be deduplicated
         assert len(data["nodes"]) == len(set(data["nodes"]))
 
-    def test_unmatched_budget_type_component_name(self):
-        """Budget types not in the component map use btype.title() as name."""
+    def test_non_component_budget_type_ignored(self):
+        """Budgets that are not component flow budgets (diversion details,
+        land & water use) are not drawn in the model-wide balance."""
         model = _make_mock_model()
         model_state._model = model
 
@@ -1847,9 +1851,8 @@ class TestGetWaterBalance:
         resp = client.get("/api/budgets/water-balance")
         assert resp.status_code == 200
         data = resp.json()
-        # "diversion" is not in {gw, stream, rootzone, lake} map
-        # so component name = "diversion".title() = "Diversion"
-        assert "Diversion" in data["nodes"]
+        assert data["nodes"] == []
+        assert data["links"] == []
 
     def test_lake_budget_component_name(self):
         """Lake budget type uses 'Lakes' as component name."""
@@ -1881,6 +1884,7 @@ class TestGetWaterBalance:
         times = np.arange(1, dtype=float)
         vals = np.array([[123.456789]])
         reader = _make_mock_reader(
+            locations=["ENTIRE MODEL AREA"],
             headers=["Deep Percolation"],
             values=(times, vals),
         )
@@ -1904,6 +1908,7 @@ class TestGetWaterBalance:
         times = np.arange(3, dtype=float)
         vals = np.array([[-100.0], [-110.0], [-120.0]])
         reader = _make_mock_reader(
+            locations=["ENTIRE MODEL AREA"],
             headers=["Pumping"],
             values=(times, vals),
         )
