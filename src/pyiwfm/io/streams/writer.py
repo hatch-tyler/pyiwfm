@@ -474,13 +474,15 @@ C------------------------------------------------------------------------------
                 except AttributeError:
                     pass
 
+            # Full precision: a 0.5 ft bed was written as "0" (".0f") and a
+            # conductivity of 2e-4 as "0.000" (".3f")
             if is_v50_plus:
-                content += f"{node_id:<8}   {cstrm:.3f}   {dstrm:.0f}\n"
+                content += f"{node_id:<8} {cstrm:>14.8g} {dstrm:>14.8g}\n"
             elif is_v40:
-                content += f"{node_id:<8}   {cstrm:.3f}   {dstrm:.0f}{wetpr:>7.0f}\n"
+                content += f"{node_id:<8} {cstrm:>14.8g} {dstrm:>14.8g} {wetpr:>14.8g}\n"
             else:
                 content += (
-                    f"{node_id:<8}{wetpr:>7.0f}     {gw_node:>5d}   {cstrm:.3f}   {dstrm:.0f}\n"
+                    f"{node_id:<8} {wetpr:>14.8g} {gw_node:>8d} {cstrm:>14.8g} {dstrm:>14.8g}\n"
                 )
 
         return content

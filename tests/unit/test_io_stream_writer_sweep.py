@@ -19,6 +19,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from pyiwfm.io.streams.writer import (
     StreamComponentWriter,
     StreamWriterConfig,
@@ -27,6 +29,13 @@ from pyiwfm.io.streams.writer import (
 # =============================================================================
 # Helpers
 # =============================================================================
+
+
+def _bed_param_row(content: str) -> str:
+    """First data row of the stream bed parameter section (after FACTL)."""
+    lines = content.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.rpartition("/")[2].split() == ["FACTL"])
+    return next(ln for ln in lines[start + 1 :] if ln.strip() and ln[0] not in "Cc*")
 
 
 def _mock_engine() -> MagicMock:
@@ -185,8 +194,30 @@ class TestNodeAttributeErrors:
         path = writer.write_main()
         content = path.read_text()
         # Should use config defaults (conductivity=10.0, bed_thickness=1.0, wetted_perimeter=150.0)
-        assert "10.000" in content
-        assert path.exists()
+        row = _bed_param_row(content)
+        assert [float(v) for v in row.split()[1:]] == [10.0, 1.0, 150.0]
+
+    @pytest.mark.parametrize(
+        ("version", "expected"),
+        [
+            ("4.0", [2.5e-4, 0.5, 12.5]),  # IR CSTRM DSTRM WETPR
+            ("4.2", [12.5, 7, 2.5e-4, 0.5]),  # IR WETPR IRGW CSTRM DSTRM
+            ("5.0", [2.5e-4, 0.5]),  # IR CSTRM DSTRM
+        ],
+    )
+    def test_bed_params_keep_precision(
+        self, tmp_path: Path, version: str, expected: list[float]
+    ) -> None:
+        """Bed parameters were rounded: thickness to a whole number (0.5 -> 0)."""
+        node = SimpleNamespace(
+            id=1, gw_node=7, conductivity=2.5e-4, bed_thickness=0.5, wetted_perimeter=12.5
+        )
+        model = _model_with_streams(_base_streams(nodes={1: node}))
+        config = StreamWriterConfig(output_dir=tmp_path, version=version)
+        writer = StreamComponentWriter(model, config, template_engine=_mock_engine())
+        content = writer.write_main().read_text()
+        row = _bed_param_row(content)
+        assert [float(v) for v in row.split()[1:]] == expected
 
     def test_node_missing_all_bed_attrs_v42(self, tmp_path: Path) -> None:
         """v4.2 format with node missing bed param attributes."""

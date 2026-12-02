@@ -182,6 +182,11 @@ Added
 Fixed
 ~~~~~
 
+- **Stream bed parameters lost precision when written.** The Stream main
+  writer rounded the bed thickness (and v4.0/v4.2 wetted perimeter) to a
+  whole number and the conductivity to three decimals, so a 0.5 ft bed
+  was written as ``0`` and a conductivity of 2e-4 as ``0.000``. They are
+  now written in full. Found by the stream-depletion benchmark.
 - **Models built in Python could not be run by IWFM.** Found by the new
   Theis benchmark, which writes a model assembled with pyiwfm's API and
   runs the official executables (models read from IWFM files took other
@@ -369,6 +374,10 @@ Changed
   (leakage factor 1000 ft), within 3 % of the analytical drawdown from
   200 to 3000 ft over 1–5 days, with the share of pumping taken from
   storage (``VerticalFlow.out``) within 0.005 of ``exp(-Tt/SB²)``
+  (about 20 s). Third: Hunt (1999) stream depletion, a well 500 ft from
+  a stream with streambed conductance 10 ft/day (stream v4.0); the
+  depletion in the GW budget is within 0.005 of Hunt's solution from
+  6 h to 5 days, and the stream reach budget shows the same exchange
   (about 20 s).
 - **Executable downloads default to official IWFM 2026.0.1848.**
 

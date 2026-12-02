@@ -260,6 +260,164 @@ def build_hantush_model(case: HantushCase) -> tuple[IWFMModel, NDArray[np.float6
     return model, axis[centre:]
 
 
+@dataclass
+class StreamDepletionCase(TheisCase):
+    """A well pumping a confined aquifer next to a straight stream.
+
+    The stream runs along ``x = stream_distance`` over the whole domain and
+    is connected to the aquifer through a streambed of conductance
+    ``lambda = K' w / b'`` per unit length (Hunt, 1999). Its stage stays at
+    the initial head: the inflow is huge and the rating table puts it at
+    exactly ``stage_depth`` above the bed, so depletion changes it by
+    ~1e-4 ft. The bed sits ``stage_depth`` below the initial head, so the
+    drawn-down aquifer stays connected.
+    """
+
+    stream_distance: float = 500.0  # ft, well to stream
+    bed_k: float = 1.0  # ft/day
+    bed_thickness: float = 2.0  # ft
+    wetted_perimeter: float = 20.0  # ft
+    stage_depth: float = 10.0  # ft
+    inflow: float = 1.0e9  # cu.ft/day at the upstream end
+    observation_radii: tuple[float, ...] = (100.0, 200.0, 300.0, 400.0)
+
+    @property
+    def streambed_conductance(self) -> float:
+        """Hunt's lambda, conductance per unit stream length (ft/day)."""
+        return self.bed_k * self.wetted_perimeter / self.bed_thickness
+
+
+def build_stream_depletion_model(
+    case: StreamDepletionCase, inflow_file: Path
+) -> tuple[IWFMModel, NDArray[np.float64]]:
+    """The Hunt (1999) stream-depletion problem as an IWFM model.
+
+    *inflow_file* is where the stream inflow time series is written; the
+    model's ``source_files`` point at it, so :func:`write_model` copies it.
+    Returns the model and the x coordinates of the nodes on ``y = 0, x >= 0``.
+    """
+    from pyiwfm.components.stream import AppStream, StreamRating, StrmNode, StrmReach
+    from pyiwfm.io.timeseries.writer import (
+        IWFMTimeSeriesDataWriter,
+        make_stream_inflow_ts_config,
+    )
+    from pyiwfm.templates.engine import TemplateEngine
+
+    axis = graded_axis(case.first_spacing, case.growth, case.extent)
+    mesh = quad_mesh(axis, axis)
+    n = mesh.n_nodes
+    top, bottom = 1000.0, 1000.0 - case.thickness
+    h0 = top + 100.0
+    # Confined (GSE above the aquifer top), and the stream bed below GSE
+    strat = Stratigraphy(
+        n_layers=1,
+        n_nodes=n,
+        gs_elev=np.full(n, top + 200.0),
+        top_elev=np.full((n, 1), top),
+        bottom_elev=np.full((n, 1), bottom),
+        active_node=np.ones((n, 1), dtype=bool),
+    )
+    gw = AppGW(n_nodes=n, n_layers=1, n_elements=mesh.n_elements)
+    ones = np.ones((n, 1))
+    gw.aquifer_params = AquiferParameters(
+        n_nodes=n,
+        n_layers=1,
+        kh=ones * case.kh,
+        kv=ones * case.kh,
+        specific_storage=ones * case.ss,
+        specific_yield=ones * 0.1,
+        aquitard_kv=ones * case.kh,
+    )
+    gw.heads = np.full((n, 1), h0)
+
+    nx = len(axis)
+    centre = nx // 2
+    well_node = centre * nx + centre + 1
+    gw.boundary_conditions.append(
+        BoundaryCondition(
+            id=1, bc_type="specified_flow", nodes=[well_node], values=[-case.q], layer=1
+        )
+    )
+    for r in case.observation_radii:
+        i = centre + int(np.argmin(np.abs(axis[centre:] - r)))
+        gw.hydrograph_locations.append(
+            HydrographLocation(
+                node_id=centre * nx + i + 1, layer=1, x=float(axis[i]), y=0.0, name=f"OBS_R{int(r)}"
+            )
+        )
+
+    # Stream: one reach up the column of nodes at x = stream_distance,
+    # flowing from y = -extent to y = +extent, leaving the model
+    col = centre + int(np.argmin(np.abs(axis[centre:] - case.stream_distance)))
+    streams = AppStream(conductivity_time_unit="1DAY")
+    rating = StreamRating(
+        stages=np.array([0.0, case.stage_depth, 2.0 * case.stage_depth]),
+        flows=np.array([0.0, case.inflow, 2.0 * case.inflow]),
+    )
+    ids = []
+    for j in range(nx):
+        sid = j + 1
+        gw_node = j * nx + col + 1
+        nd = mesh.nodes[gw_node]
+        streams.add_node(
+            StrmNode(
+                id=sid,
+                x=nd.x,
+                y=nd.y,
+                reach_id=1,
+                gw_node=gw_node,
+                bottom_elev=h0 - case.stage_depth,
+                wetted_perimeter=case.wetted_perimeter,
+                conductivity=case.bed_k,
+                bed_thickness=case.bed_thickness,
+                rating=rating,
+            )
+        )
+        ids.append(sid)
+    streams.add_reach(
+        StrmReach(
+            id=1,
+            upstream_node=ids[0],
+            downstream_node=ids[-1],
+            name="Stream",
+            nodes=ids,
+            outflow_destination=("boundary", 0),
+        )
+    )
+
+    inflow_file.parent.mkdir(parents=True, exist_ok=True)
+    # IWFM reads inflow rates per simulation time step (here per hour); the
+    # rating table has its own time unit (1DAY, below)
+    ts = make_stream_inflow_ts_config(
+        ncol=1,
+        nfq=1,
+        dates=["09/30/2100_24:00"],  # one record: constant through the run
+        data=np.array([[case.inflow / 24.0]]),
+        column_mapping=[f"     1      {ids[0]}"],
+        column_header="ID    IRST (Stream node ID, Reach ID)",
+        data_fmt="%16.1f",
+    )
+    IWFMTimeSeriesDataWriter(TemplateEngine()).write(ts, inflow_file)
+
+    model = IWFMModel(
+        name="StreamDepletion",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        streams=streams,
+        metadata={
+            "start_date": case.start.isoformat(),
+            "end_date": (case.start + timedelta(days=case.days)).isoformat(),
+            "time_step_length": 1,
+            "time_step_unit": "HOUR",
+            "convergence_tolerance": 1e-6,
+            "stream_rating_factors": [1.0, 1.0, "1DAY"],
+        },
+    )
+    model.source_files["stream_inflow_ts"] = inflow_file
+    return model, axis[centre:]
+
+
 _BENCHMARK_GW_OUTPUTS = {
     # Never read by the benchmarks, and ~0.9 GB on a 26,000-node mesh with
     # hourly steps: blank (IWFM skips an output whose file name is blank)

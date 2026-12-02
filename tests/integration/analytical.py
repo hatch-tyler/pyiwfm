@@ -64,6 +64,46 @@ def theis_drawdown(
     return q / (4.0 * math.pi * transmissivity) * w
 
 
+def erfcx(z: float) -> float:
+    """Scaled complementary error function ``exp(z^2) erfc(z)`` for z >= 0."""
+    if z < 0.0:
+        raise ValueError("erfcx is implemented for z >= 0")
+    if z < 20.0:
+        return math.exp(z * z) * math.erfc(z)
+    # Asymptotic series; at z >= 20 the next term is below 1e-16
+    z2 = 1.0 / (2.0 * z * z)
+    total, term = 1.0, 1.0
+    for k in range(1, 8):
+        term *= -(2 * k - 1) * z2
+        total += term
+    return total / (z * math.sqrt(math.pi))
+
+
+def hunt_depletion(
+    transmissivity: float,
+    storativity: float,
+    streambed_conductance: float,
+    distance: float,
+    t: float,
+) -> float:
+    """Hunt (1999) stream depletion as a fraction of the pumping rate.
+
+    Well at *distance* from a straight, infinitely long stream that partly
+    penetrates an aquifer extending on both sides, connected through a
+    streambed of conductance *streambed_conductance* (``lambda = K' w / b'``,
+    per unit length)::
+
+        dQ/Q = erfc(y) - exp(x^2 + 2 x y) erfc(x + y)
+        x = sqrt(lambda^2 t / (4 S T)),  y = sqrt(S d^2 / (4 T t))
+
+    As lambda grows this tends to Glover & Balmer (1954), ``erfc(y)``.
+    """
+    x = math.sqrt(streambed_conductance**2 * t / (4.0 * storativity * transmissivity))
+    y = math.sqrt(storativity * distance**2 / (4.0 * transmissivity * t))
+    # exp(x^2 + 2xy) erfc(x + y) = exp(-y^2) erfcx(x + y), free of overflow
+    return math.erfc(y) - math.exp(-y * y) * erfcx(x + y)
+
+
 def hantush_well_function(u: float, beta: float, n: int = 20_001) -> float:
     """Hantush–Jacob leaky well function W(u, beta), beta = r / B.
 
