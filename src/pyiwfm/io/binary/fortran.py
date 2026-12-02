@@ -424,6 +424,10 @@ class StreamAccessBinaryReader:
             )
         return data
 
+    def read_raw(self, n: int) -> bytes:
+        """Read *n* raw bytes (raises :class:`EOFError` if fewer remain)."""
+        return self._read_bytes(n)
+
     # -- scalar reads ------------------------------------------------------
     def read_int(self) -> int:
         """Read a single 4-byte integer."""

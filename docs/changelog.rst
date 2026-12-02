@@ -182,6 +182,27 @@ Added
 Fixed
 ~~~~~
 
+- **``PreprocessorBinaryReader`` could not read real IWFM
+  ``PreProcessor.bin`` files** (it hit ``EOFError`` in the stream
+  section). The layout now follows the IWFM Fortran writers section by
+  section: element vertices are always ``Vertex(4, NElements)``; face
+  records are interleaved per face (nodes, elements, length, boundary
+  flag); the stream-lake connector's 2nd/3rd blocks are bypass→lake and
+  lake→stream; the stream-GW connector includes ``rFractionForGW`` and
+  the per-stream-node lists of versions 4.2/4.21; the lake-GW connector is
+  per lake element (``NGWNode``, element, GW nodes, layers); lakes carry
+  ``NElements``, ``NNodes``, area, outflow type/destination, nodes, node
+  areas and an elevation-storage table (no max elevation); streams carry
+  ``lRouted``, the 6-character rating-table time unit, per node ID,
+  length, bottom elevation, rating table and upstream nodes, and per reach
+  a 20-character name, end nodes, ``OutflowDestType`` + ``OutflowDest``
+  and upstream reaches, for stream versions 4.0, 4.1, 4.2, 4.21 and 5.0;
+  the matrix section is the component list, ``NJD``, ``iIndexDiag`` and
+  ``JND``. Reach end nodes are returned as stream node IDs (raw indices
+  kept), and ``IWFMModel.from_preprocessor_binary`` now uses the node,
+  element and stream node IDs from the file instead of positions. The
+  whole IWFM 2026.0.1848 sample binary now reads to EOF and matches the
+  text model.
 - ``CompleteModelWriter`` now preserves RESTART, ISTRT and the KC file
   (slot 12) on read → write. Before, the KC slot was never written and
   RESTART / ISTRT were reset to 0. The transport slot is omitted with a
