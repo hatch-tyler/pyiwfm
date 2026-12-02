@@ -163,6 +163,140 @@ def build_theis_model(case: TheisCase) -> tuple[IWFMModel, NDArray[np.float64]]:
     return model, axis[centre:]
 
 
+@dataclass
+class HantushCase(TheisCase):
+    """A leaky confined aquifer (layer 2) pumped at a constant rate, under an
+    aquitard (no storage) over a source bed whose head does not change.
+
+    The source bed is layer 1 with a huge specific yield, so its head moves
+    by well under 0.001 ft. A specified head at every layer-1 node does the
+    same, but IWFM 2026 then takes ~190 s instead of ~20 s for this run.
+    """
+
+    aquitard_thickness: float = 10.0  # ft
+    aquitard_kv: float = 0.01  # ft/day -> B = sqrt(T b'/K') = 1000 ft
+    # Vertical conductivity of both aquifer layers: high, so IWFM's leakance
+    # (which adds half of each layer's thickness / Kv to b'/K') is b'/K'.
+    layer_kv: float = 1.0e4
+    source_thickness: float = 50.0  # ft, layer 1
+    source_sy: float = 1.0e4  # storage per ft of head in layer 1 (unphysical on purpose)
+    observation_radii: tuple[float, ...] = (100.0, 200.0, 500.0, 1000.0, 2000.0, 3000.0)
+
+    @property
+    def leakage_factor(self) -> float:
+        return float(np.sqrt(self.transmissivity * self.aquitard_thickness / self.aquitard_kv))
+
+
+def build_hantush_model(case: HantushCase) -> tuple[IWFMModel, NDArray[np.float64]]:
+    """The Hantush–Jacob leaky-aquifer problem as a two-layer IWFM model.
+
+    Returns the model and the x coordinates of the nodes on the ray
+    ``y = 0, x >= 0`` (the well is the layer-2 node at the origin).
+    """
+    axis = graded_axis(case.first_spacing, case.growth, case.extent)
+    mesh = quad_mesh(axis, axis)
+    n = mesh.n_nodes
+    gse = 1100.0
+    l1_bottom = gse - case.source_thickness
+    l2_top = l1_bottom - case.aquitard_thickness
+    l2_bottom = l2_top - case.thickness
+    strat = Stratigraphy(
+        n_layers=2,
+        n_nodes=n,
+        gs_elev=np.full(n, gse),
+        top_elev=np.tile([gse, l2_top], (n, 1)),
+        bottom_elev=np.tile([l1_bottom, l2_bottom], (n, 1)),
+        active_node=np.ones((n, 2), dtype=bool),
+    )
+
+    gw = AppGW(n_nodes=n, n_layers=2, n_elements=mesh.n_elements)
+    ones = np.ones((n, 2))
+    gw.aquifer_params = AquiferParameters(
+        n_nodes=n,
+        n_layers=2,
+        kh=ones * case.kh,
+        kv=ones * case.layer_kv,
+        specific_storage=ones * case.ss,
+        # Layer 1's top is the ground surface, so IWFM uses Sy for its storage
+        specific_yield=np.tile([case.source_sy, 0.1], (n, 1)),
+        # Aquitard above each layer: none above layer 1 (thickness 0)
+        aquitard_kv=np.tile([case.layer_kv, case.aquitard_kv], (n, 1)),
+    )
+    h0 = gse + 100.0
+    gw.heads = np.full((n, 2), h0)
+
+    centre = len(axis) // 2
+    well_node = centre * len(axis) + centre + 1
+    gw.boundary_conditions = [
+        BoundaryCondition(
+            id=1, bc_type="specified_flow", nodes=[well_node], values=[-case.q], layer=2
+        ),
+    ]
+    for r in case.observation_radii:
+        i = centre + int(np.argmin(np.abs(axis[centre:] - r)))
+        gw.hydrograph_locations.append(
+            HydrographLocation(
+                node_id=centre * len(axis) + i + 1,
+                layer=2,
+                x=float(axis[i]),
+                y=0.0,
+                name=f"OBS_R{int(r)}",
+            )
+        )
+
+    model = IWFMModel(
+        name="Hantush",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata={
+            "start_date": case.start.isoformat(),
+            "end_date": (case.start + timedelta(days=case.days)).isoformat(),
+            "time_step_length": 1,
+            "time_step_unit": "HOUR",
+            "convergence_tolerance": 1e-6,
+        },
+    )
+    return model, axis[centre:]
+
+
+_BENCHMARK_GW_OUTPUTS = {
+    # Never read by the benchmarks, and ~0.9 GB on a 26,000-node mesh with
+    # hourly steps: blank (IWFM skips an output whose file name is blank)
+    "VELOUTFL": "",
+    "HTPOUTFL": "",
+    "ZBUDFL": "",
+    # Volumes in cu.ft: in ac.ft with two decimals an hour of a 10,000
+    # cu.ft/day well (0.0096 ac.ft) does not show in VerticalFlow.out
+    "FACTVLOU": "1.0",
+    "UNITVLOU": "cu.ft.",
+}
+
+
+def set_benchmark_gw_outputs(model_dir: Path) -> None:
+    """Adjust the GW main file's output options for a benchmark run."""
+    gw_main = model_dir / "Simulation" / "GW" / "GW_MAIN.dat"
+    lines = gw_main.read_text().splitlines()
+    for i, line in enumerate(lines):
+        value, sep, tag = line.partition(" / ")
+        key = tag.split()[0] if sep and tag.split() else ""
+        if key in _BENCHMARK_GW_OUTPUTS:
+            new = _BENCHMARK_GW_OUTPUTS[key]
+            lines[i] = f"          {new}".ljust(len(value)) + sep + tag
+    gw_main.write_text("\n".join(lines) + "\n")
+
+
+def read_vertical_flow(model_dir: Path) -> NDArray[np.float64]:
+    """Per-step flow from layer 2 up to layer 1 (one region) from
+    ``VerticalFlow.out``; negative when water moves down."""
+    rows = []
+    for line in (model_dir / "Results" / "VerticalFlow.out").read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("*"):
+            continue
+        rows.append(float(line.split()[1]))
+    return np.array(rows)
+
+
 def run_model(model_dir: Path, exes: IWFMExecutables) -> None:
     """Run the PreProcessor and Simulation of a model written by pyiwfm."""
     runner = IWFMRunner(executables=exes)

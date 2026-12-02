@@ -364,7 +364,12 @@ Changed
   run with IWFM and read back, and the results are compared with
   analytical solutions. First: Theis (1935) on a uniform 100 ft mesh,
   within 2.5 % of the analytical drawdown from 200 to 2000 ft, plus the
-  hydrograph output and the hourly budget (about 30 s).
+  hydrograph output and the hourly budget (about 20 s). Second:
+  Hantush–Jacob (1955) leaky aquifer, two layers with a 10 ft aquitard
+  (leakage factor 1000 ft), within 3 % of the analytical drawdown from
+  200 to 3000 ft over 1–5 days, with the share of pumping taken from
+  storage (``VerticalFlow.out``) within 0.005 of ``exp(-Tt/SB²)``
+  (about 20 s).
 - **Executable downloads default to official IWFM 2026.0.1848.**
 
   - ``IWFMExecutableManager`` (and ``pyiwfm run --download-executables``)

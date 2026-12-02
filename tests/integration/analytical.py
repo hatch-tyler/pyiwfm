@@ -62,3 +62,51 @@ def theis_drawdown(
     u = radii**2 * storativity / (4.0 * transmissivity * t)
     w = np.array([exp1(float(x)) for x in u])
     return q / (4.0 * math.pi * transmissivity) * w
+
+
+def hantush_well_function(u: float, beta: float, n: int = 20_001) -> float:
+    """Hantush–Jacob leaky well function W(u, beta), beta = r / B.
+
+    ``W(u, beta) = integral_u^inf exp(-y - beta^2 / (4 y)) / y dy``, evaluated
+    with composite Simpson in ``t = ln y`` (smooth, decays double
+    exponentially). ``W(u, 0) = E1(u)``; ``W(0, beta) = 2 K0(beta)``.
+    """
+    if u <= 0.0:
+        raise ValueError("W(u, beta) is defined for u > 0")
+    if beta == 0.0:
+        return exp1(u)
+    t0 = math.log(u)
+    t1 = max(t0, 0.0) + math.log(60.0)  # exp(-y) < 1e-26 beyond y = 60 u or 60
+    if n % 2 == 0:
+        n += 1
+    t = np.linspace(t0, t1, n)
+    y = np.exp(t)
+    f = np.exp(-y - beta * beta / (4.0 * y))
+    h = (t1 - t0) / (n - 1)
+    return float(h / 3.0 * (f[0] + f[-1] + 4.0 * f[1:-1:2].sum() + 2.0 * f[2:-1:2].sum()))
+
+
+def hantush_drawdown(
+    q: float,
+    transmissivity: float,
+    storativity: float,
+    leakage_factor: float,
+    r: ArrayLike,
+    t: float,
+) -> NDArray[np.float64]:
+    """Hantush & Jacob (1955) drawdown in a leaky confined aquifer.
+
+    ``s = q / (4 pi T) * W(u, r / B)``, ``u = r^2 S / (4 T t)``, with leakage
+    factor ``B = sqrt(T b' / K')`` for an aquitard of thickness ``b'`` and
+    vertical conductivity ``K'`` (no aquitard storage) over a source bed
+    whose head does not change.
+    """
+    radii = np.atleast_1d(np.asarray(r, dtype=float))
+    u = radii**2 * storativity / (4.0 * transmissivity * t)
+    w = np.array(
+        [
+            hantush_well_function(float(x), float(rr) / leakage_factor)
+            for x, rr in zip(u, radii, strict=True)
+        ]
+    )
+    return q / (4.0 * math.pi * transmissivity) * w
