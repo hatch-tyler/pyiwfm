@@ -186,3 +186,22 @@ def hantush_drawdown(
         ]
     )
     return q / (4.0 * math.pi * transmissivity) * w
+
+
+def terzaghi_consolidation(time_factor: ArrayLike, n_terms: int = 200) -> NDArray[np.float64]:
+    """Terzaghi (1925) average degree of consolidation ``U(Tv)``.
+
+    For a layer drained at both faces after a step change of the head at
+    the faces: ``U = 1 - sum 2/M^2 exp(-M^2 Tv)``, ``M = pi (2m + 1) / 2``,
+    with ``Tv = cv t / H^2``, ``cv = K / Ss`` and ``H`` half the thickness.
+    Compaction is ``U * Ss * b * dh``.
+    """
+    tv = np.atleast_1d(np.asarray(time_factor, dtype=float))
+    m = math.pi * (2.0 * np.arange(n_terms) + 1.0) / 2.0
+    terms = 2.0 / m[None, :] ** 2 * np.exp(-np.outer(tv, m**2))
+    u = 1.0 - terms.sum(axis=1)
+    # Early times: the series converges slowly; U = 2 sqrt(Tv / pi) is exact
+    # to machine precision while Tv < 0.01
+    early = tv < 0.01
+    u[early] = 2.0 * np.sqrt(tv[early] / math.pi)
+    return u

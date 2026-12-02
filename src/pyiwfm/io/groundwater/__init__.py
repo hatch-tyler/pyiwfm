@@ -97,6 +97,7 @@ from pyiwfm.io.groundwater.subsidence import (
     SubsidenceNodeParams,
     SubsidenceReader,
     read_gw_subsidence,
+    subsidence_config_from_nodes,
 )
 from pyiwfm.io.groundwater.subsidence_writer import (
     write_gw_subsidence,
@@ -170,6 +171,7 @@ __all__ = [
     "SubsidenceNodeParams",
     "SubsidenceReader",
     "read_gw_subsidence",
+    "subsidence_config_from_nodes",
     "write_gw_subsidence",
     "write_subsidence_ic",
     "write_subsidence_main",

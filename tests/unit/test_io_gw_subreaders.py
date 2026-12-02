@@ -462,8 +462,8 @@ class TestSubsidenceReader:
             "                                   / Final subs file\n"
             "    1.0                            / Output factor\n"
             "    FEET                           / Output unit\n"
-            "    0                              / NOUTS\n"
             "    5.0                            / Interbed DZ (v5.0)\n"
+            "    0                              / NOUTS\n"
             "    0                              / NGroup\n"
             "    1.0  1.0  1.0  1.0  1.0  1.0  1.0  / 7 factors (v5.0)\n"
         )

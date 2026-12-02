@@ -13,6 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TextIO
 
+import numpy as np
+
 from pyiwfm.io.ascii.writer import (
     ensure_parent_dir as _ensure_parent_dir,
 )
@@ -69,6 +71,10 @@ def write_subsidence_main(config: SubsidenceConfig, filepath: Path | str) -> Pat
         # Output unit
         _write_value(f, config.output_unit, "Output unit")
 
+        # v5.0: interbed discretization thickness (IWFM reads it before NOUTS)
+        if is_v50:
+            _write_value(f, config.interbed_dz, "Interbed DZ")
+
         # Hydrograph output section: NOUTS
         _write_value(f, config.n_hydrograph_outputs, "NOUTS")
 
@@ -102,16 +108,12 @@ def write_subsidence_main(config: SubsidenceConfig, filepath: Path | str) -> Pat
                         f"{node_id}     {name_part}\n"
                     )
 
-        # v5.0: interbed discretization thickness
-        if is_v50:
-            _write_value(f, config.interbed_dz, "Interbed DZ")
-
         # Number of parametric grids
         _write_value(f, config.n_parametric_grids, "NGroup")
 
         # Conversion factors
         if config.conversion_factors:
-            factors_str = "  ".join(f"{cf:>12.6f}" for cf in config.conversion_factors)
+            factors_str = "  ".join(f"{cf:>14.8g}" for cf in config.conversion_factors)
             _write_value(f, factors_str, "Conversion factors")
 
         # Write parameter data
@@ -120,7 +122,27 @@ def write_subsidence_main(config: SubsidenceConfig, filepath: Path | str) -> Pat
         elif config.n_parametric_grids > 0 and config.parametric_grids:
             _write_parametric_grids(f, config)
 
+        # v5.0: optional initial interbed heads
+        if is_v50 and config.initial_heads is not None:
+            _write_initial_heads(f, config)
+
     return filepath
+
+
+def _write_initial_heads(f: TextIO, config: SubsidenceConfig) -> None:
+    """Write the v5.0 initial interbed heads block of the main file."""
+    assert config.initial_heads is not None
+    _write_heads_block(f, config.initial_heads_factor, config.initial_heads)
+
+
+def _write_heads_block(f: TextIO, factor: float, heads: object) -> None:
+    """Interbed heads block: factor, then a row per node (ID, head per layer)."""
+    factor = factor or 1.0
+    _write_comment(f, "Initial interbed heads")
+    _write_value(f, factor, "FACTHSUB")
+    for i, row in enumerate(np.atleast_2d(np.asarray(heads, dtype=float))):
+        values = "  ".join(f"{v / factor:>14.8g}" for v in row)
+        f.write(f"     {i + 1:>6d}  {values}\n")
 
 
 def _write_subsidence_params(f: TextIO, config: SubsidenceConfig, is_v50: bool) -> None:
@@ -161,16 +183,18 @@ def _write_subsidence_params(f: TextIO, config: SubsidenceConfig, is_v50: bool) 
             else:
                 line = "           "
 
+            # %g keeps small storage coefficients and conductivities
+            # (1e-6 and below) that fixed-point formats round to zero
             line += (
-                f"  {elastic:>12.6f}  {inelastic:>12.6f}"
-                f"  {thick:>12.6f}  {thick_min:>12.6f}"
-                f"  {precompact:>12.4f}"
+                f"  {elastic:>14.8g}  {inelastic:>14.8g}"
+                f"  {thick:>14.8g}  {thick_min:>14.8g}"
+                f"  {precompact:>14.8g}"
             )
 
             if is_v50:
                 kv = node_params.kv_sub[layer_idx] / (factors[6] if len(factors) > 6 else 1.0)
                 neq = node_params.n_eq[layer_idx]
-                line += f"  {kv:>12.6f}  {neq:>8.1f}"
+                line += f"  {kv:>14.8g}  {neq:>10.6g}"
 
             f.write(line + "\n")
 
@@ -212,12 +236,12 @@ def _write_parametric_grids(f: TextIO, config: SubsidenceConfig) -> None:
                 if layer_idx == 0:
                     px = grid.node_coords[i, 0] / fx if fx != 0.0 else grid.node_coords[i, 0]
                     py = grid.node_coords[i, 1] / fx if fx != 0.0 else grid.node_coords[i, 1]
-                    line = f"    {i + 1:>4d}      {px:>10.1f}       {py:>10.1f}"
+                    line = f"    {i + 1:>4d}  {px:>16.10g}  {py:>16.10g}"
                     for v in vals:
-                        line += f"         {v:.1f}"
+                        line += f"  {v:>14.8g}"
                     rows.append(line + "\n")
                 else:
-                    parts_str = "  ".join(f"{v:>12.1f}" for v in vals)
+                    parts_str = "  ".join(f"{v:>14.8g}" for v in vals)
                     rows.append(f"                                           {parts_str}\n")
         if rows:
             f.write("".join(rows))
@@ -257,14 +281,18 @@ def write_subsidence_ic(config: SubsidenceConfig, filepath: Path | str) -> Path:
                 # Interbed thicknesses for all layers
                 for layer in range(n_layers):
                     val = config.ic_interbed_thick[i, layer] / ic_factor
-                    parts.append(f"{val:>12.4f}")
+                    parts.append(f"{val:>14.8g}")
 
                 # Pre-compaction heads for all layers
                 for layer in range(n_layers):
                     val = config.ic_precompact_head[i, layer] / ic_factor
-                    parts.append(f"{val:>12.4f}")
+                    parts.append(f"{val:>14.8g}")
 
                 f.write("     " + "  ".join(parts) + "\n")
+
+        # v5.0: optional interbed heads after the thickness/head rows
+        if config.version.startswith("5") and config.ic_initial_heads is not None:
+            _write_heads_block(f, config.ic_initial_heads_factor, config.ic_initial_heads)
 
     return filepath
 

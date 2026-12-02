@@ -600,27 +600,45 @@ class TestGWComponentWriterWriteSubsidence:
     """Tests for GWComponentWriter.write_subsidence() (lines 605-806)."""
 
     def test_write_subsidence_creates_file(self, tmp_path: Path) -> None:
-        """write_subsidence() creates subsidence file using template."""
+        """Per-layer Subsidence records are grouped by node into IWFM v4.0 rows."""
+        from pyiwfm.components.groundwater import Subsidence
+        from pyiwfm.io.groundwater.subsidence import read_gw_subsidence
         from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         gw = MagicMock()
-        gw.subsidence = [MagicMock(), MagicMock()]
+        gw.subsidence_config = None
+        gw.node_subsidence = []
+        gw.subsidence = [
+            Subsidence(
+                element=1,
+                layer=2,
+                elastic_storage=2e-6,
+                inelastic_storage=2e-5,
+                preconsolidation_head=40.0,
+                interbed_thick=8.0,
+            ),
+            Subsidence(
+                element=1,
+                layer=1,
+                elastic_storage=1e-6,
+                inelastic_storage=1e-5,
+                preconsolidation_head=50.0,
+                interbed_thick=10.0,
+            ),
+        ]
         model.groundwater = gw
-        model.stratigraphy = MagicMock()
-        model.stratigraphy.n_layers = 2
-        model.n_nodes = 5
-
-        mock_engine = MagicMock()
-        mock_engine.render_template.return_value = "C SUBSIDENCE\n"
 
         config = GWWriterConfig(output_dir=tmp_path)
-        writer = GWComponentWriter(model, config, template_engine=mock_engine)
-        path = writer.write_subsidence()
+        path = GWComponentWriter(model, config).write_subsidence()
 
-        assert path.exists()
-        call_kwargs = mock_engine.render_template.call_args[1]
-        assert call_kwargs["n_subsidence"] == 2
+        back = read_gw_subsidence(path, n_nodes=1, n_layers=2)
+        assert back.version == "4.0"
+        node = back.node_params[0]
+        assert node.node_id == 1
+        assert node.elastic_sc == [1e-6, 2e-6]
+        assert node.precompact_head == [50.0, 40.0]
+        assert node.interbed_thick == [10.0, 8.0]
 
 
 class TestGWComponentWriterWriteAll:

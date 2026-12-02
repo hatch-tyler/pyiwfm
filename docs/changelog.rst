@@ -193,6 +193,14 @@ Added
 Fixed
 ~~~~~
 
+- **Subsidence v5.0 files were misread by IWFM.** pyiwfm read and wrote
+  the interbed discretization length (SUBDZ) after the hydrograph output
+  section; IWFM, and its manual, put it right after the output unit, so
+  IWFM took NOUTS as SUBDZ and failed or misread the rest of the file.
+  Both now follow IWFM. Subsidence parameters, parametric-grid values
+  and initial conditions were written with fixed decimals (storage
+  coefficients of 1e-6 as ``0.000001`` or, on parametric grids, ``0.0``);
+  they are now written in full.
 - **Stream bed parameters lost precision when written.** The Stream main
   writer rounded the bed thickness (and v4.0/v4.2 wetted perimeter) to a
   whole number and the conductivity to three decimals, so a 0.5 ft bed
@@ -395,7 +403,21 @@ Changed
   solution (Ogata–Banks with its second term's sign flipped, the exact
   counterpart of IWFM's mass-rate sources) within ~1.5 % rms *for the
   velocity IWFM computes*. That velocity is wrong, which a strict xfail
-  records (see the IWFM issues below).
+  records (see the IWFM issues below). Fifth: Terzaghi (1925)
+  consolidation of a doubly drained 20 ft delay interbed (subsidence
+  v5.0) after a 10 ft drop of the aquifer head; the compaction in the GW
+  budget is within 1 % of ``U(cv t/H²)·Ss·b·Δh`` from day 5 (0.3 % rms),
+  the released water leaves through the specified heads, and the
+  subsidence hydrograph agrees with the budget (about 5 s).
+- **Subsidence from Python** (``subsidence_config_from_nodes``,
+  ``AppGW.node_subsidence``). ``write_model`` now writes subsidence
+  defined in Python, ``NodeSubsidence`` per node or the per-layer
+  ``Subsidence`` records, in IWFM's v4.0 format, or v5.0 (delay
+  interbeds) when ``kv_sub`` is given. It previously wrote a format IWFM
+  cannot read, and only for ``AppGW.subsidence``. v5.0 initial interbed
+  heads are read and written, in the main file (``initial_heads``) and in
+  the initial-conditions file (``ic_initial_heads``); before, they were
+  dropped.
 - **IWFM 2026.0.1848 issues found by the transport benchmark** (in IWFM,
   not pyiwfm; recorded in tests and in write-time warnings):
 
@@ -415,6 +437,25 @@ Changed
   - A zero dispersivity ratio closes the solute file without an error,
     and the run stops with "An unopened file is being accessed".
     ``write_transport`` now refuses to write one.
+- **IWFM 2026.0.1848 issues found by the Terzaghi benchmark** (subsidence
+  v5.0, in IWFM):
+
+  - With ``NEQ`` equivalent interbeds the representative interbed is
+    thinned by the compaction of all ``NEQ`` of them
+    (``InterbedThick = InterbedThick_P - Subsidence`` after
+    ``Subsidence`` was multiplied by ``NEQ``), so it loses thickness
+    ``NEQ`` times too fast and compaction is underestimated: by 0.5 % for
+    ``NEQ = 10`` at 0.1 % strain, by 2.4 % for ``NEQ = 50``. Recorded in a
+    strict xfail.
+  - The interbed vertical conductivity has no time unit and is not
+    converted: IWFM uses it as length per simulation time step, so
+    changing the time step changes the result (hourly steps consolidate
+    24 times faster than daily ones for the same input). The user's
+    manual gives its unit as [L/T] only.
+  - Specified heads are applied to the initial heads, so interbeds that
+    take their initial heads from the aquifer start at the specified head:
+    a specified-head drop at time zero never reaches them. Give the
+    initial interbed heads explicitly.
 - **Executable downloads default to official IWFM 2026.0.1848.**
 
   - ``IWFMExecutableManager`` (and ``pyiwfm run --download-executables``)

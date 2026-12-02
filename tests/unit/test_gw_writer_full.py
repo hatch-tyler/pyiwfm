@@ -543,13 +543,12 @@ class TestGWComponentWriterWriteSubsidence:
         assert path.exists()
         content = path.read_text()
 
-        assert "SUBSIDENCE PARAMETERS FILE" in content
-        assert "NSUBSIDENCE" in content
-        assert "1" in content  # One subsidence location
-
-        # Check subsidence data
-        assert "3" in content  # element
-        assert "80.0000" in content  # preconsolidation head
+        # IWFM v4.0 format: node ID, Se, Si, b, b_min, precompaction head
+        assert "#4.0" in content
+        rows = [ln.split() for ln in content.splitlines() if ln[:1] == " " and "/" not in ln]
+        values = [float(v) for v in rows[-1]]
+        assert values[:3] == [3, 1e-5, 1e-4]
+        assert values[5] == 80.0
 
     def test_write_subsidence_empty(self, mock_model_with_gw, config):
         """Test writing subsidence file with no subsidence."""

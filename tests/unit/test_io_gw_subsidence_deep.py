@@ -59,8 +59,8 @@ def _write_v50_file(path: Path, n_nodes: int, n_layers: int) -> None:
         "                                        / FINSUBSFL",
         "  1.0                                   / FACTSUBS",
         "  FEET                                  / UNITSUBS",
-        "  0                                     / NOUTS",
         "  5.0                                   / INTERBED_DZ (v5.0)",
+        "  0                                     / NOUTS",
         "  0                                     / NGROUP",
         "  1.0  1.0  1.0  1.0  1.0  1.0  1.0    / Factors (7 for v5.0)",
     ]
@@ -339,8 +339,8 @@ def _write_v51_file(path: Path, n_nodes: int, n_layers: int) -> None:
         "                                        / FINSUBSFL",
         "  1.0                                   / FACTSUBS",
         "  FEET                                  / UNITSUBS",
-        "  0                                     / NOUTS",
         "  5.0                                   / INTERBED_DZ (v5.x)",
+        "  0                                     / NOUTS",
         "  0                                     / NGROUP",
         "  1.0  1.0  1.0  1.0  1.0  1.0  1.0    / Factors (7 for v5.x)",
     ]

@@ -219,7 +219,7 @@ class GWComponentWriter(TemplateWriter):
             if gw.tile_drains:
                 results["tile_drains"] = self.write_tile_drains()
 
-            if gw.subsidence:
+            if _has_subsidence(gw):
                 results["subsidence"] = self.write_subsidence()
 
         # Always write main file (contains aquifer params and initial heads)
@@ -524,7 +524,7 @@ class GWComponentWriter(TemplateWriter):
             aq_time_unit_l=c.aq_time_unit,
             kh_anomaly_time_unit=c.aq_time_unit,
         )
-        cfg.subsidence_file = Path(c.subsidence_file) if gw is not None and gw.subsidence else None
+        cfg.subsidence_file = Path(c.subsidence_file) if _has_subsidence(gw) else None
         cfg.raw_paths.update(
             {
                 "velocity": c.gw_velocity_file,
@@ -760,36 +760,23 @@ class GWComponentWriter(TemplateWriter):
         gw = self.model.groundwater
         subs_config = getattr(gw, "subsidence_config", None) if gw else None
 
-        from pyiwfm.io.groundwater.subsidence import SubsidenceConfig
+        from pyiwfm.io.groundwater.subsidence import (
+            SubsidenceConfig,
+            subsidence_config_from_nodes,
+        )
+        from pyiwfm.io.groundwater.subsidence_writer import write_subsidence_main
 
-        if isinstance(subs_config, SubsidenceConfig):
-            from pyiwfm.io.groundwater.subsidence_writer import write_subsidence_main
+        if not isinstance(subs_config, SubsidenceConfig):
+            # Model built in Python: per-node parameters, or the per-layer
+            # Subsidence records grouped by node
+            nodes = list(gw.node_subsidence) if gw else []
+            if not nodes and gw is not None and gw.subsidence:
+                nodes = _nodes_from_layer_records(gw.subsidence)
+            subs_config = subsidence_config_from_nodes(nodes)
 
-            result = write_subsidence_main(subs_config, output_path)
-            logger.info(f"Wrote subsidence file: {output_path}")
-            return result
-
-        # Fallback: template-based output for programmatic models
-        subsidence = gw.subsidence if gw else []
-        node_subsidence = gw.node_subsidence if gw else []
-
-        generation_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        context = {
-            "generation_time": generation_time,
-            "n_subsidence": len(subsidence),
-            "subsidence_data": subsidence,
-            "n_node_subsidence": len(node_subsidence),
-            "node_subsidence": node_subsidence,
-            "subs_version": "",
-            "n_hydrograph_outputs": 0,
-        }
-
-        content = self._engine.render_template("groundwater/subsidence.j2", **context)
-
-        output_path.write_text(content)
+        result = write_subsidence_main(subs_config, output_path)
         logger.info(f"Wrote subsidence file: {output_path}")
-        return output_path
+        return result
 
     def write_spec_head_bc(self) -> Path:
         """Write the specified head boundary condition data file."""
@@ -1088,3 +1075,40 @@ def write_gw_component(
 
     writer = GWComponentWriter(model, config)
     return writer.write_all()
+
+
+def _has_subsidence(gw: Any) -> bool:
+    """Whether *gw* defines subsidence in any of its three forms."""
+    if gw is None:
+        return False
+    from pyiwfm.io.groundwater.subsidence import SubsidenceConfig
+
+    if isinstance(getattr(gw, "subsidence_config", None), SubsidenceConfig):
+        return True
+    return any(
+        isinstance(items, list) and len(items) > 0
+        for items in (getattr(gw, "node_subsidence", None), getattr(gw, "subsidence", None))
+    )
+
+
+def _nodes_from_layer_records(records: Any) -> list[Any]:
+    """Group per-(node, layer) ``Subsidence`` records into per-node data."""
+    from pyiwfm.components.groundwater import NodeSubsidence
+
+    by_node: dict[int, dict[int, Any]] = {}
+    for rec in records:
+        by_node.setdefault(int(rec.element), {})[int(rec.layer)] = rec
+    nodes = []
+    for node_id in sorted(by_node):
+        layers = [by_node[node_id][k] for k in sorted(by_node[node_id])]
+        nodes.append(
+            NodeSubsidence(
+                node_id=node_id,
+                elastic_sc=[r.elastic_storage for r in layers],
+                inelastic_sc=[r.inelastic_storage for r in layers],
+                interbed_thick=[r.interbed_thick for r in layers],
+                interbed_thick_min=[r.interbed_thick_min for r in layers],
+                precompact_head=[r.preconsolidation_head for r in layers],
+            )
+        )
+    return nodes

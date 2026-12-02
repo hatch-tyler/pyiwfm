@@ -38,9 +38,9 @@ def _make_base_header(
     header.append(f"  {final_subs or ''}                      / FINSUBSFL")
     header.append("  1.0                                   / FACTSUBS")
     header.append("  FEET                                  / UNITSUBS")
-    header.append(f"  {nouts}                               / NOUTS")
     if interbed_dz is not None:
         header.append(f"  {interbed_dz}                         / INTERBED_DZ")
+    header.append(f"  {nouts}                               / NOUTS")
     return header
 
 

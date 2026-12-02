@@ -683,3 +683,145 @@ def node_ids_on_ray(model: IWFMModel, xs: NDArray[np.float64]) -> list[int]:
     """IDs of the nodes at (x, 0) for each x in *xs*."""
     lookup = {(round(nd.x, 6), round(nd.y, 6)): nid for nid, nd in model.mesh.nodes.items()}
     return [lookup[(round(float(x), 6), 0.0)] for x in xs]
+
+
+@dataclass
+class TerzaghiCase:
+    """A doubly drained clay interbed in a confined aquifer whose head drops
+    by ``head_drop`` at time zero and is then held (Terzaghi consolidation).
+
+    The aquifer is one layer held at a specified head at every node of a
+    small mesh, so it only acts as the drained boundary of the interbeds
+    (IWFM v5.0 delay interbeds at every node). The interbeds start at
+    their preconsolidation head, so all compaction is inelastic.
+
+    IWFM thins the interbed as it compacts (finite strain), so the strain
+    ``Ss * dh`` is kept at 0.1%. Compaction (0.02 ft) is read from the GW
+    budget's cumulative subsidence volume: the hydrograph file has three
+    significant digits only.
+    """
+
+    interbed_thickness: float = 20.0  # ft, one interbed (b); drains both faces
+    n_interbeds: float = 1.0  # NEQ
+    inelastic_ss: float = 1.0e-4  # 1/ft, skeletal inelastic specific storage
+    elastic_ss: float = 1.0e-6  # 1/ft
+    # IWFM reads the interbed Kv as length per simulation time step (no
+    # time unit, no conversion): ft/day with daily steps -> cv = 1 ft2/day
+    interbed_kv: float = 1.0e-4
+    head_drop: float = 10.0  # ft
+    interbed_dz: float = 0.5  # ft, IWFM sub-layer target thickness
+    mesh_cell: float = 1000.0  # ft
+    days: int = 300
+    start: datetime = datetime(2000, 1, 1)
+
+    @property
+    def consolidation_coefficient(self) -> float:
+        return self.interbed_kv / self.inelastic_ss
+
+    @property
+    def ultimate_compaction(self) -> float:
+        return self.inelastic_ss * self.interbed_thickness * self.head_drop * self.n_interbeds
+
+    @property
+    def area(self) -> float:
+        return (2.0 * self.mesh_cell) ** 2
+
+
+def build_terzaghi_model(case: TerzaghiCase) -> IWFMModel:
+    """The Terzaghi problem as an IWFM model with v5.0 delay interbeds."""
+    from pyiwfm.components.groundwater import NodeSubsidence
+    from pyiwfm.io.groundwater.subsidence import (
+        SubsidenceHydrographSpec,
+        subsidence_config_from_nodes,
+    )
+
+    axis = np.array([0.0, 1.0, 2.0]) * case.mesh_cell
+    mesh = quad_mesh(axis, axis)
+    n = mesh.n_nodes
+    top, bottom = 1000.0, 900.0
+    strat = Stratigraphy(
+        n_layers=1,
+        n_nodes=n,
+        gs_elev=np.full(n, top + 50.0),
+        top_elev=np.full((n, 1), top),
+        bottom_elev=np.full((n, 1), bottom),
+        active_node=np.ones((n, 1), dtype=bool),
+    )
+    gw = AppGW(n_nodes=n, n_layers=1, n_elements=mesh.n_elements)
+    ones = np.ones((n, 1))
+    gw.aquifer_params = AquiferParameters(
+        n_nodes=n,
+        n_layers=1,
+        kh=ones * 10.0,
+        kv=ones * 10.0,
+        specific_storage=ones * 1.0e-6,
+        specific_yield=ones * 0.1,
+        aquitard_kv=ones * 10.0,
+    )
+    # Heads stay above the layer top: IWFM scales the interbed thickness by
+    # the saturated fraction of the layer otherwise
+    h0 = top + 100.0
+    gw.heads = np.full((n, 1), h0)
+    node_ids = sorted(mesh.nodes)
+    gw.boundary_conditions = [
+        BoundaryCondition(
+            id=1,
+            bc_type="specified_head",
+            nodes=list(node_ids),
+            values=[h0 - case.head_drop] * n,
+            layer=1,
+        )
+    ]
+    gw.node_subsidence = [
+        NodeSubsidence(
+            node_id=nid,
+            elastic_sc=[case.elastic_ss],
+            inelastic_sc=[case.inelastic_ss],
+            interbed_thick=[case.interbed_thickness],
+            interbed_thick_min=[0.0],
+            # Above any head: IWFM lowers it to the initial interbed head
+            precompact_head=[h0 + 1000.0],
+            kv_sub=[case.interbed_kv],
+            n_eq=[case.n_interbeds],
+        )
+        for nid in node_ids
+    ]
+    centre = node_ids[len(node_ids) // 2]
+    gw.subsidence_config = subsidence_config_from_nodes(
+        gw.node_subsidence,
+        interbed_dz=case.interbed_dz,
+        output_unit="FEET",
+        hydrograph_specs=[
+            SubsidenceHydrographSpec(id=1, hydtyp=1, layer=1, x=float(centre), name="CENTRE")
+        ],
+        hydrograph_output_file="..\\Results\\Subsidence.out",
+        # IWFM applies the specified head to the initial heads, so the
+        # interbeds would start at the lowered head: give their heads
+        # before the drop explicitly
+        initial_heads=np.full((n, 1), h0),
+    )
+
+    return IWFMModel(
+        name="Terzaghi",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata={
+            "start_date": case.start.isoformat(),
+            "end_date": (case.start + timedelta(days=case.days)).isoformat(),
+            "time_step_length": 1,
+            "time_step_unit": "DAY",
+            "convergence_tolerance": 1e-8,
+        },
+    )
+
+
+def read_subsidence_hydrograph(model_dir: Path) -> NDArray[np.float64]:
+    """Cumulative subsidence per time step from ``Results/Subsidence.out``
+    (first hydrograph column)."""
+    rows = []
+    for line in (model_dir / "Results" / "Subsidence.out").read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("*"):
+            continue
+        rows.append(float(line.split()[1]))
+    return np.array(rows)

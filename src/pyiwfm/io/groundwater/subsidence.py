@@ -17,9 +17,10 @@ are supported:
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 import numpy as np
 from numpy.typing import NDArray
@@ -171,6 +172,15 @@ class SubsidenceConfig:
     ic_interbed_thick: NDArray[np.float64] | None = None
     ic_precompact_head: NDArray[np.float64] | None = None
 
+    # v5.0 initial interbed heads (optional block after the parameters);
+    # row i is node ID i + 1. None: IWFM starts the interbeds at the
+    # initial groundwater heads.
+    initial_heads_factor: float = 1.0
+    initial_heads: NDArray[np.float64] | None = None
+    # v5.0 interbed heads in the IC file (override ``initial_heads``)
+    ic_initial_heads_factor: float = 1.0
+    ic_initial_heads: NDArray[np.float64] | None = None
+
 
 class SubsidenceReader(ReaderMixin):
     """Reader for IWFM subsidence parameter files.
@@ -249,6 +259,14 @@ class SubsidenceReader(ReaderMixin):
             # Output unit
             config.output_unit = _next_data_or_empty(f)
 
+            # v5.0/v5.1: interbed DZ comes right after the output unit, before
+            # the hydrograph section (Class_AppSubsidence_v50 reads it there)
+            is_v50 = config.version.startswith("5")
+            if is_v50:
+                dz_str = _next_data_or_empty(f)
+                if dz_str:
+                    config.interbed_dz = float(dz_str)
+
             # Hydrograph output section: NOUTS, then if NOUTS>0: FACTXY, SUBHYDOUTFL, rows
             nouts_str = _next_data_or_empty(f)
             if nouts_str:
@@ -304,13 +322,6 @@ class SubsidenceReader(ReaderMixin):
                     config.hydrograph_specs.append(spec)
             # When NOUTS=0, Fortran does NOT read FACTXY/SUBHYDOUTFL
 
-            # v5.0/v5.1 have interbed DZ before NGroup
-            is_v50 = config.version.startswith("5")
-            if is_v50:
-                dz_str = _next_data_or_empty(f)
-                if dz_str:
-                    config.interbed_dz = float(dz_str)
-
             # Number of parametric grids
             ngroup_str = _next_data_or_empty(f)
             if ngroup_str:
@@ -335,11 +346,38 @@ class SubsidenceReader(ReaderMixin):
                     f, config.n_parametric_grids, config.conversion_factors
                 )
 
+            # v5.0: optional initial interbed heads (factor, then one row
+            # per node: ID and a head per layer)
+            if is_v50 and n_nodes > 0 and n_layers > 0:
+                self._read_initial_heads(f, config)
+
         # Read initial conditions file
         if config.ic_file and config.ic_file.exists() and n_nodes > 0:
             self._read_ic_file(config.ic_file, config)
 
         return config
+
+    def _read_initial_heads(self, f: TextIO, config: SubsidenceConfig) -> None:
+        """Read the optional v5.0 initial interbed heads block."""
+        block = self._read_heads_block(f, config.n_nodes, config.n_layers)
+        if block is not None:
+            config.initial_heads_factor, config.initial_heads = block
+
+    def _read_heads_block(
+        self, f: TextIO, n_nodes: int, n_layers: int
+    ) -> tuple[float, NDArray[np.float64]] | None:
+        """Factor line, then one row per node (ID and a head per layer);
+        None when the file ends first (the block is optional)."""
+        factor_str = _next_data_or_empty(f)
+        if not factor_str:
+            return None
+        factor = float(factor_str.split()[0])
+        heads = np.zeros((n_nodes, n_layers))
+        for _ in range(n_nodes):
+            parts = self._next_data_line(f).split()
+            node_id = int(float(parts[0]))
+            heads[node_id - 1, :] = [float(v) * factor for v in parts[1 : 1 + n_layers]]
+        return factor, heads
 
     def _read_direct_params(self, f: TextIO, config: SubsidenceConfig, is_v50: bool) -> None:
         """Read direct parameter input (NGroup == 0).
@@ -583,6 +621,12 @@ class SubsidenceReader(ReaderMixin):
                         float(parts[1 + n_layers + layer]) * config.ic_factor
                     )
 
+            # v5.0: optional interbed heads after the thickness/head rows
+            if config.version.startswith("5"):
+                block = self._read_heads_block(f, n_nodes, n_layers)
+                if block is not None:
+                    config.ic_initial_heads_factor, config.ic_initial_heads = block
+
     def _read_version(self, f: TextIO) -> str:
         """Read the version header."""
         for line in f:
@@ -617,3 +661,110 @@ def read_gw_subsidence(
     """
     reader = SubsidenceReader()
     return reader.read(filepath, base_dir, n_nodes, n_layers)
+
+
+def subsidence_config_from_nodes(
+    nodes: Iterable[Any],
+    *,
+    version: str | None = None,
+    interbed_dz: float | None = None,
+    output_unit: str = "FEET",
+    output_factor: float = 1.0,
+    hydrograph_specs: Sequence[SubsidenceHydrographSpec] = (),
+    hydrograph_output_file: str = "",
+    initial_heads: NDArray[np.float64] | None = None,
+) -> SubsidenceConfig:
+    """Build a direct-input (non-parametric) :class:`SubsidenceConfig`.
+
+    Parameters
+    ----------
+    nodes : iterable
+        Per-node parameters with the attributes of
+        :class:`~pyiwfm.components.groundwater.NodeSubsidence` (``node_id``,
+        ``elastic_sc``, ``inelastic_sc``, ``interbed_thick``,
+        ``interbed_thick_min``, ``precompact_head`` and, for v5.0,
+        ``kv_sub`` and ``n_eq``), one value per layer. Storage
+        coefficients are per unit interbed thickness (1/L).
+    version : str, optional
+        ``"4.0"`` or ``"5.0"``. Default: ``"5.0"`` when any node gives
+        ``kv_sub`` (delay interbeds), else ``"4.0"``.
+    interbed_dz : float, optional
+        v5.0 preferred thickness of the interbed sub-layers. IWFM splits
+        an interbed of thickness ``b`` into ``NN = round((b/dz + 1)/2)``
+        (at least 2) sub-layers of ``b/(2 NN - 1)`` for each half. Default:
+        the thickest interbed / 19, i.e. 10 sub-layers.
+    output_unit, output_factor : str, float
+        Unit label and factor for subsidence output.
+    hydrograph_specs : sequence of SubsidenceHydrographSpec
+        Cumulative subsidence hydrograph locations (``hydtyp=1``: ``x``
+        holds the node ID).
+    hydrograph_output_file : str
+        Path of the hydrograph output file, as written in the input file
+        (relative to the simulation working directory). Required when
+        *hydrograph_specs* is given.
+    initial_heads : ndarray, optional
+        v5.0 initial interbed heads, shape ``(n_nodes, n_layers)``, row
+        ``i`` for node ID ``i + 1``. Default: IWFM starts the interbeds at
+        the initial groundwater heads (after specified-head boundary
+        conditions are applied to them).
+
+    Notes
+    -----
+    IWFM v5.0 uses the interbed vertical conductivity ``kv_sub`` as length
+    per *simulation time step*: unlike the aquifer parameters it has no
+    time unit and is not converted.
+    """
+    params = [
+        SubsidenceNodeParams(
+            node_id=int(n.node_id),
+            elastic_sc=[float(v) for v in n.elastic_sc],
+            inelastic_sc=[float(v) for v in n.inelastic_sc],
+            interbed_thick=[float(v) for v in n.interbed_thick],
+            interbed_thick_min=[float(v) for v in n.interbed_thick_min],
+            precompact_head=[float(v) for v in n.precompact_head],
+            kv_sub=[float(v) for v in getattr(n, "kv_sub", [])],
+            n_eq=[float(v) for v in getattr(n, "n_eq", [])],
+        )
+        for n in nodes
+    ]
+    if version is None:
+        version = "5.0" if any(p.kv_sub for p in params) else "4.0"
+    is_v5 = version.startswith("5")
+    n_layers = max((len(p.elastic_sc) for p in params), default=0)
+    if is_v5:
+        for p in params:
+            if len(p.kv_sub) != len(p.elastic_sc):
+                raise ValueError(f"node {p.node_id}: v5.0 needs kv_sub for every layer")
+            if not p.n_eq:
+                p.n_eq = [1.0] * len(p.elastic_sc)
+        if interbed_dz is None:
+            thickest = max((max(p.interbed_thick) for p in params if p.interbed_thick), default=0)
+            interbed_dz = thickest / 19.0 if thickest > 0 else 1.0
+    if initial_heads is not None:
+        if not is_v5:
+            raise ValueError("initial interbed heads need subsidence version 5.0")
+        if np.shape(initial_heads) != (len(params), n_layers):
+            raise ValueError(
+                f"initial_heads must have shape ({len(params)}, {n_layers}), "
+                f"got {np.shape(initial_heads)}"
+            )
+    if hydrograph_specs and not hydrograph_output_file:
+        raise ValueError("hydrograph_output_file is required with hydrograph_specs")
+    if "/" in hydrograph_output_file:
+        raise ValueError("IWFM ends a value at '/': use '' in hydrograph_output_file")
+
+    return SubsidenceConfig(
+        version=version,
+        output_factor=output_factor,
+        output_unit=output_unit,
+        interbed_dz=float(interbed_dz) if is_v5 and interbed_dz is not None else 0.0,
+        n_parametric_grids=0,
+        conversion_factors=[1.0] * (7 if is_v5 else 6),
+        n_hydrograph_outputs=len(hydrograph_specs),
+        _raw_hydrograph_output_file=hydrograph_output_file,
+        hydrograph_specs=list(hydrograph_specs),
+        node_params=params,
+        n_nodes=len(params),
+        n_layers=n_layers,
+        initial_heads=None if initial_heads is None else np.asarray(initial_heads, dtype=float),
+    )

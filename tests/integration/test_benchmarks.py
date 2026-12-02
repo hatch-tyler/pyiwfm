@@ -12,6 +12,8 @@ solution checks all three, and IWFM itself.
   aquifer through a streambed of finite conductance.
 * Ogata & Banks (1961) / continuous injection: 1-D advection-dispersion of a
   solute with IWFM's Lagrangian transport.
+* Terzaghi (1925): consolidation of a doubly drained delay interbed (IWFM
+  subsidence v5.0) after a step drop of the aquifer head.
 """
 
 from __future__ import annotations
@@ -33,18 +35,22 @@ from tests.integration.analytical import (
     hunt_depletion,
     injection_1d,
     ogata_banks,
+    terzaghi_consolidation,
     theis_drawdown,
 )
 from tests.integration.benchmark_models import (
     HantushCase,
     StreamDepletionCase,
+    TerzaghiCase,
     TheisCase,
     TransportCase,
     build_hantush_model,
     build_stream_depletion_model,
+    build_terzaghi_model,
     build_theis_model,
     build_transport_model,
     read_element_velocities,
+    read_subsidence_hydrograph,
     read_vertical_flow,
     run_model,
     set_benchmark_gw_outputs,
@@ -359,3 +365,87 @@ def test_transport_matches_advection_dispersion(transport_run) -> None:  # noqa:
 def test_transport_velocity_is_darcy_flux(transport_run) -> None:  # noqa: ANN001
     case, model_dir, _conc = transport_run
     assert _iwfm_pore_velocity(case, model_dir) == pytest.approx(case.velocity, rel=0.01)
+
+
+# --- Terzaghi consolidation of a delay interbed --------------------------------
+
+# IWFM steps the interbed diffusion with backward Euler at the simulation
+# step (1 day here): it lags the solution by ~0.7% of the ultimate
+# compaction at a few days and less later. Refining the sub-layers (SUBDZ)
+# changes the error by <0.1%.
+TERZAGHI_MAX_TOL = 0.01  # fraction of the ultimate compaction, from day 5
+TERZAGHI_RMS_TOL = 0.004
+
+
+def _run_terzaghi(case: TerzaghiCase, model_dir: Path, exes):  # noqa: ANN001, ANN202
+    """Write and run the model; return the GW budget (domain) per day."""
+    result = write_model(build_terzaghi_model(case), model_dir)
+    assert not result.errors, result.errors
+    run_model(model_dir, exes)
+    return BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe(0)
+
+
+@pytest.fixture(scope="module")
+def terzaghi_run(tmp_path_factory, iwfm_executables):  # noqa: ANN001, ANN201
+    case = TerzaghiCase()
+    model_dir = tmp_path_factory.mktemp("terzaghi") / "Terzaghi"
+    budget = _run_terzaghi(case, model_dir, iwfm_executables)
+    return case, model_dir, budget
+
+
+def test_terzaghi_consolidation(terzaghi_run) -> None:  # noqa: ANN001
+    """Compaction of a delay interbed after a step drop of the aquifer head
+    follows Terzaghi's degree of consolidation U(cv t / H^2)."""
+    case, _model_dir, budget = terzaghi_run
+    compaction = budget["CUM_SUBSIDENCE"].to_numpy() / case.area
+    days = np.arange(1, len(compaction) + 1, dtype=float)
+    assert len(days) == case.days
+    h = case.interbed_thickness / 2.0
+    u = terzaghi_consolidation(case.consolidation_coefficient * days / h**2)
+    err = compaction / case.ultimate_compaction - u
+    later = days >= 5
+    assert np.abs(err[later]).max() < TERZAGHI_MAX_TOL
+    assert np.sqrt(np.mean(err**2)) < TERZAGHI_RMS_TOL
+    # Final state: fully consolidated (to the 0.05% finite-strain loss)
+    assert compaction[-1] == pytest.approx(case.ultimate_compaction, rel=2e-3)
+
+
+def test_terzaghi_water_balance(terzaghi_run) -> None:  # noqa: ANN001
+    """Water squeezed from the interbeds leaves through the specified heads,
+    and its volume equals the compaction volume."""
+    _case, _model_dir, budget = terzaghi_run
+    released = budget["SUBSIDENCE"].to_numpy()
+    assert np.all(released >= 0.0)
+    np.testing.assert_allclose(released.cumsum(), budget["CUM_SUBSIDENCE"], rtol=1e-6)
+    np.testing.assert_allclose(budget["BOUNDARY_INFLOW"], -released, rtol=1e-6, atol=1e-3)
+    assert np.abs(budget["DISCREPANCY"]).max() < 1e-3
+
+
+def test_terzaghi_hydrograph_output(terzaghi_run) -> None:  # noqa: ANN001
+    """The subsidence hydrograph pyiwfm requested (v5.0 hydrograph section)
+    agrees with the budget, to the three digits IWFM prints."""
+    case, model_dir, budget = terzaghi_run
+    hyd = read_subsidence_hydrograph(model_dir)
+    assert len(hyd) == case.days + 1  # initial value, then one per step
+    assert hyd[0] == 0.0
+    np.testing.assert_allclose(hyd[1:], budget["CUM_SUBSIDENCE"] / case.area, rtol=5e-3)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "IWFM 2026.0.1848 bug: v5.0 subsidence thins the representative "
+        "interbed by the compaction of all NEQ interbeds "
+        "(InterbedThick = InterbedThick_P - Subsidence, Subsidence already "
+        "multiplied by NEQ in UpdateSubsidence), so with NEQ > 1 the "
+        "interbed loses thickness NEQ times too fast"
+    ),
+)
+def test_terzaghi_equivalent_interbeds(tmp_path, iwfm_executables) -> None:  # noqa: ANN001
+    """NEQ equivalent interbeds compact NEQ times as much as one."""
+    case = TerzaghiCase(n_interbeds=10.0)
+    budget = _run_terzaghi(case, tmp_path / "Terzaghi", iwfm_executables)
+    final = float(budget["CUM_SUBSIDENCE"].iloc[-1]) / case.area
+    # One interbed reaches 0.9990 of Ss*b*dh (0.05% finite strain, Tv = 3);
+    # IWFM gives 0.9947 for NEQ = 10 (the interbed thins 10x too fast)
+    assert final == pytest.approx(case.ultimate_compaction, rel=2e-3)

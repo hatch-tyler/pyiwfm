@@ -173,8 +173,8 @@ def _write_subsidence_v50(
         "  / Final subs output file (empty)\n",
         "1.0  / Output factor\n",
         "FT   / Output unit\n",
-        "0    / NOUTS\n",
         "5.0  / Interbed DZ\n",
+        "0    / NOUTS\n",
         "0    / N parametric grids\n",
         # Conversion factors: 7 values for v5.0
         "1.0 1.0 1.0 1.0 1.0 1.0 1.0  / factors\n",
