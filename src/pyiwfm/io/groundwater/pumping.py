@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
+from pyiwfm.core.exceptions import FileFormatError
 from pyiwfm.io.ascii.reader import (
     COMMENT_CHARS,
     ReaderMixin,
@@ -148,6 +149,11 @@ class ElementGroup:
     elements: list[int] = field(default_factory=list)
 
 
+#: PUMPDIST options (IWFM fork): 0 latest solution, 1 start of time step,
+#: 2 read recorded heads
+PUMP_DIST_OPTIONS = frozenset({0, 1, 2})
+
+
 @dataclass
 class PumpingConfig:
     """Complete pumping configuration.
@@ -177,6 +183,14 @@ class PumpingConfig:
     elem_pump_file: Path | None = None
     ts_data_file: Path | None = None
     output_file: Path | None = None
+    # IWFM fork 2026.0.1848.rev: heads used to split pumping among element
+    # nodes. None = entries absent (IWFM default, latest solution).
+    #   0: latest solution; 1: start of the time step, also after supply
+    #   adjustment; 2: read from pump_dist_file
+    pump_dist_option: int | None = None
+    # with 0/1: record the heads of each step's last split here (optional);
+    # with 2: the recorded heads to read (see read_pump_dist_heads)
+    pump_dist_file: Path | None = None
 
     # Well data
     well_specs: list[WellSpec] = field(default_factory=list)
@@ -257,6 +271,32 @@ class PumpingReader(ReaderMixin):
             out_path = _next_data_or_empty(f)
             if out_path:
                 config.output_file = _resolve_path_f(base_dir, out_path)
+
+            # PUMPDIST / PUMPDISTFL (IWFM fork 2026.0.1848.rev, optional)
+            dist_raw = _next_data_or_empty(f)
+            if dist_raw:
+                try:
+                    config.pump_dist_option = int(dist_raw.split()[0])
+                except ValueError as exc:
+                    raise FileFormatError(
+                        "Error in reading the option for the heads to split pumping "
+                        f"with (PUMPDIST)! Got {dist_raw!r}",
+                        line_number=self._line_num,
+                    ) from exc
+                if config.pump_dist_option not in PUMP_DIST_OPTIONS:
+                    raise FileFormatError(
+                        f"PUMPDIST must be one of {sorted(PUMP_DIST_OPTIONS)}, got "
+                        f"{config.pump_dist_option}",
+                        line_number=self._line_num,
+                    )
+                dist_file = _next_data_or_empty(f)
+                if dist_file:
+                    config.pump_dist_file = _resolve_path_f(base_dir, dist_file)
+                if config.pump_dist_option == 2 and config.pump_dist_file is None:
+                    raise FileFormatError(
+                        "PUMPDIST = 2 reads the heads from PUMPDISTFL, which is blank",
+                        line_number=self._line_num,
+                    )
 
         # Read well specification file
         if config.well_file and config.well_file.exists():

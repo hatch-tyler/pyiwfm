@@ -25,6 +25,7 @@ Read a groundwater budget file:
 
 from __future__ import annotations
 
+import logging
 import struct
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -39,6 +40,8 @@ from numpy.typing import NDArray
 from pyiwfm.core.exceptions import IWFMIOError
 from pyiwfm.io.timeseries.ascii import iwfm_date_to_iso as iwfm_date_to_iso
 from pyiwfm.io.timeseries.ascii import parse_iwfm_datetime as parse_iwfm_datetime
+
+logger = logging.getLogger(__name__)
 
 # Budget data type codes (from Budget_Parameters.f90)
 BUDGET_DATA_TYPES = {
@@ -421,7 +424,9 @@ class BudgetReader:
                 for key in [f"{prefix}iColWidth", "iColWidth", f"{always_prefix}iColWidth"]:
                     val = _get(attrs_group, key)
                     if val is not None:
-                        loc_data.column_widths = [int(v) for v in val]
+                        loc_data.column_widths = _checked_widths(
+                            [int(v) for v in val], loc_data.n_columns, self.filepath.name
+                        )
                         break
 
                 header.location_data.append(loc_data)
@@ -1131,3 +1136,34 @@ class BudgetReader:
             f"n_locations={self.n_locations}, "
             f"n_timesteps={self.n_timesteps})"
         )
+
+
+#: Widest text column IWFM's budget formats use (anything above is garbage)
+_MAX_COLUMN_WIDTH = 1000
+
+
+def _checked_widths(widths: list[int], n_columns: int, source: str) -> list[int]:
+    """Return *widths* if they are plausible, else ``[]``.
+
+    Each budget table stores one width per column (time plus the data
+    columns).  Official IWFM 2026.0.1848 writes lists of the wrong length
+    for several tables (ag land & water use and root zone v4.0/v4.1/v4.12,
+    ponded root zone v4.12, land & water use and root zone v5.0), leaving
+    unset values such as ``-1609490463``; the IWFM fork 2026.0.1848.rev
+    fixes them.  pyiwfm does not need the widths, so bad lists are dropped.
+    """
+    if not widths:
+        return widths
+    expected = (n_columns, n_columns + 1) if n_columns > 0 else (len(widths),)
+    bad = [w for w in widths if w <= 0 or w > _MAX_COLUMN_WIDTH]
+    if len(widths) not in expected or bad:
+        logger.info(
+            "%s: ignoring iColWidth (%d entries for %d columns%s); official IWFM "
+            "2026.0.1848 writes some of these lists with the wrong length",
+            source,
+            len(widths),
+            n_columns,
+            f", invalid values {bad[:3]}" if bad else "",
+        )
+        return []
+    return widths

@@ -36,6 +36,29 @@ Added
   groundwater budget had one.
 - ``pyiwfm.io.budget.build_water_balance`` builds the model-wide flows
   between components that the viewer's Sankey diagram draws.
+- **IWFM fork 2026.0.1848.rev features** (P3), supported as normal
+  features:
+
+  - ``PUMPDIST`` / ``PUMPDISTFL`` after ``PUMPOUTFL`` in the pumping main
+    file. They select the heads used to split pumping among element nodes
+    and are read, preserved and written only when present.
+  - ``pyiwfm.io.groundwater.pump_dist`` reads and writes the
+    pumping-distribution heads file.
+  - The simulation messages parser reports the fork's MXITERSP
+    supply-adjustment warnings
+    (``SimulationMessagesResult.supply_adjustment_limits``: step, date,
+    shortage count and total) and the hold-diversions note
+    (``diversions_held``).
+- **Runner success detection.** Official IWFM exits with status 0 even
+  after a fatal error (the fork exits 1). ``IWFMRunner`` results now fail
+  when the messages file has a ``* FATAL:`` block, and list the fatal
+  messages first in ``errors``. A messages file left by an earlier run is
+  ignored.
+- Loading a root zone v5.0 model with more elements than subregions records
+  a warning (``metadata["iwfm_compat_warnings"]``): official IWFM
+  2026.0.1848 reads its element-keyed area files with subregion IDs and
+  stops at the first time step. The fork reads them correctly, and pyiwfm
+  reads them by element.
 - **Transport component** (P2 of the IWFM 2026 work): new
   ``pyiwfm.io.transport`` package. It reads and writes all 8 transport
   input files (``read_transport`` / ``write_transport``):
@@ -142,6 +165,9 @@ Fixed
 - Integration tests use the IWFM 2026.0.1848 sample model: new CNRA
   download, nested/any-depth archive layout, the official executables in
   ``SampleModel/Bin``, and a ``sample_simulation_main`` fixture.
+- Budget column widths (``iColWidth``) with the wrong length or garbage
+  values are dropped. Official IWFM 2026.0.1848 writes such lists for
+  several tables, e.g. ``-1609490463`` in ``LWU_TO.hdf``.
 - **v4.x non-ponded and ponded ag files written by pyiwfm could not be
   read by IWFM** when NBCROP = 0. IWFM always reads the two budget-file
   lines (``CLWUBUDFL``, ``CRZBUDFL``), and the writer left them out. The

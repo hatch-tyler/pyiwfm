@@ -319,6 +319,12 @@ def load_from_simulation_with_preprocessor(
                             )
                             model.metadata["gw_n_wells"] = pump_config.n_wells
                             model.metadata["gw_n_elem_pumping"] = pump_config.n_elem_pumping
+                            if pump_config.pump_dist_option is not None:
+                                model.metadata["pump_dist_option"] = pump_config.pump_dist_option
+                                if pump_config.pump_dist_file is not None:
+                                    model.source_files["pump_dist_heads"] = (
+                                        pump_config.pump_dist_file
+                                    )
                             if pump_config.ts_data_file:
                                 model.source_files["gw_pumping_ts"] = pump_config.ts_data_file
 
@@ -1043,6 +1049,7 @@ def load_from_simulation_with_preprocessor(
 
                     model.metadata["rootzone_version"] = rz_config.version
                     model.metadata["rootzone_gw_uptake"] = rz_config.gw_uptake_enabled
+                    _check_rootzone_v50_area_files(model, rz_config.version)
 
                     # Store rootzone sub-file source paths
                     if rz_config.nonponded_crop_file:
@@ -1450,3 +1457,30 @@ def _load_transport(model: IWFMModel, main_file: Path, base_dir: Path, sim_confi
         )
     except _COMPONENT_LOAD_EXCEPTIONS as exc:
         logger.warning("Failed to read transport component %s: %s", main_file, exc)
+
+
+def _check_rootzone_v50_area_files(model: IWFMModel, version: str) -> None:
+    """Flag v5.0 root zone models that official IWFM 2026.0.1848 cannot run.
+
+    Root zone v5.0 land-use area files list areas by element, but official
+    IWFM 2026.0.1848 (and IDC 2026.0.277) look the rows up with subregion
+    IDs, so a model with more elements than subregions stops at the first
+    time step.  The IWFM fork 2026.0.1848.rev reads them by element.
+    pyiwfm reads them by element.
+    """
+    from pyiwfm.io.ascii.reader import version_ge
+
+    if not version or not version_ge(version, (5, 0)) or model.mesh is None:
+        return
+    n_elem, n_sub = model.mesh.n_elements, model.mesh.n_subregions
+    if not (isinstance(n_elem, int) and isinstance(n_sub, int)):
+        return
+    if n_elem > n_sub:
+        msg = (
+            f"Root zone v{version}: the land-use area files are listed by element "
+            f"({n_elem} elements, {n_sub} subregions). Official IWFM 2026.0.1848 reads "
+            "them with subregion IDs and stops at the first time step; the IWFM fork "
+            "2026.0.1848.rev reads them by element."
+        )
+        logger.warning(msg)
+        model.metadata.setdefault("iwfm_compat_warnings", []).append(msg)

@@ -36,6 +36,9 @@ def write_pumping_main(config: PumpingConfig, filepath: Path | str) -> Path:
         _write_value(f, str(config.elem_pump_file or ""), "Element pumping file")
         _write_value(f, str(config.ts_data_file or ""), "Time series data file")
         _write_value(f, str(config.output_file or ""), "Output file")
+        if config.pump_dist_option is not None:
+            _write_value(f, config.pump_dist_option, "PUMPDIST")
+            _write_value(f, str(config.pump_dist_file or ""), "PUMPDISTFL")
     return filepath
 
 

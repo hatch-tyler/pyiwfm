@@ -344,6 +344,36 @@ class TimestepCutRecord:
     new_dt: float | None
 
 
+_MXITERSP_RE = re.compile(
+    r"Supply adjustment stopped at the maximum number of pumping adjustment iterations",
+    re.IGNORECASE,
+)
+_MXITERSP_N_RE = re.compile(r"MXITERSP\s*=\s*(\d+)", re.IGNORECASE)
+_SHORTAGE_RE = re.compile(
+    r"Shortage at\s+(\d+)\s+demand locations\s*\(total\s*([-+0-9.Ee]+)", re.IGNORECASE
+)
+_HOLD_DIVERSIONS_RE = re.compile(
+    r"DIVERSIONS SHORT OF STREAM FLOW WERE HELD AT THEIR DELIVERIES", re.IGNORECASE
+)
+
+
+@dataclass
+class SupplyAdjustmentLimitRecord:
+    """A time step where supply adjustment stopped at MXITERSP (IWFM fork warning).
+
+    The IWFM fork 2026.0.1848.rev warns when supply adjustment reaches the
+    maximum number of pumping adjustment iterations while another pass
+    would still change pumping, i.e. demand is left unmet or over-supplied.
+    """
+
+    timestep_index: int
+    date: str
+    max_iterations: int | None
+    shortage_locations: int | None
+    shortage_total: float | None
+    text: str
+
+
 @dataclass
 class SimulationMessagesResult:
     """Result of parsing a SimulationMessages.out file.
@@ -379,6 +409,10 @@ class SimulationMessagesResult:
     timestep_cuts: list[TimestepCutRecord] = field(default_factory=list)
     max_iterations: int = 0
     avg_iterations: float = 0.0
+    #: Steps where supply adjustment hit MXITERSP with demand unmet (IWFM fork)
+    supply_adjustment_limits: list[SupplyAdjustmentLimitRecord] = field(default_factory=list)
+    #: The run held diversions short of stream flow (KOPTDV 110/111, IWFM fork)
+    diversions_held: bool = False
 
     def get_convergence_summary(self) -> dict[str, Any]:
         """Return summary statistics for convergence and mass balance.
@@ -1087,4 +1121,36 @@ class SimulationMessagesReader(BaseReader):
             timestep_cuts=timestep_cuts,
             max_iterations=max_iters,
             avg_iterations=avg_iters,
+            supply_adjustment_limits=_scan_supply_adjustment_limits(lines),
+            diversions_held=any(_HOLD_DIVERSIONS_RE.search(ln) for ln in lines),
         )
+
+
+def _scan_supply_adjustment_limits(lines: list[str]) -> list[SupplyAdjustmentLimitRecord]:
+    """Find the IWFM fork's MXITERSP warnings and the time step of each."""
+    out: list[SupplyAdjustmentLimitRecord] = []
+    cur_ts, cur_date = 0, ""
+    for i, line in enumerate(lines):
+        ts = _TIMESTEP_RE.search(line)
+        if ts:
+            cur_ts = int(ts.group(1))
+            d = _IWFM_DATE_RE.search(line)
+            cur_date = d.group(1) if d else cur_date
+        if not _MXITERSP_RE.search(line):
+            continue
+        block = " ".join(
+            ln.strip().lstrip("*").strip() for ln in lines[i : i + 4] if ln.strip().strip("*")
+        )
+        n = _MXITERSP_N_RE.search(block)
+        sh = _SHORTAGE_RE.search(block)
+        out.append(
+            SupplyAdjustmentLimitRecord(
+                timestep_index=cur_ts,
+                date=cur_date,
+                max_iterations=int(n.group(1)) if n else None,
+                shortage_locations=int(sh.group(1)) if sh else None,
+                shortage_total=float(sh.group(2)) if sh else None,
+                text=block,
+            )
+        )
+    return out

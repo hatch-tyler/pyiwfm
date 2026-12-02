@@ -84,6 +84,8 @@ class GWWriterConfig(BaseComponentWriterConfig):
     final_heads_file: str = "../Results/FinalGWHeads.out"
     tecplot_head_file: str = "../Results/TecPlotGW.out"
     pump_output_file: str = "../Results/Pumping.out"
+    pump_dist_option: int | None = None  # PUMPDIST (IWFM fork); None = omit
+    pump_dist_file: str = ""  # PUMPDISTFL
     face_flow_file: str = "../Results/FaceFlows.out"
     td_output_file: str = "../Results/TileDrainHyd.out"
     bc_output_file: str = "../Results/BCOutput.out"
@@ -706,6 +708,8 @@ class GWComponentWriter(TemplateWriter):
             "elem_pump_file": f"{prefix}{self.config.elem_pump_file}" if has_elem_pump else "",
             "ts_pumping_file": f"{prefix}{self.config.ts_pumping_file}",
             "pump_output_file": self.config.pump_output_file,
+            "pump_dist_option": self.config.pump_dist_option,
+            "pump_dist_file": self.config.pump_dist_file,
         }
 
         content = self._engine.render_template("groundwater/pump_main.j2", **context)

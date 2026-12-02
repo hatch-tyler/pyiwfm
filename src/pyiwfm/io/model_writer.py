@@ -496,6 +496,7 @@ class CompleteModelWriter:
                 pump_output_file=self.config.get_relative_path(
                     "simulation_main", "results_pump_output"
                 ),
+                **self._pump_dist_settings(result),
             )
 
             writer = GWComponentWriter(self.model, gw_config)
@@ -824,6 +825,35 @@ class CompleteModelWriter:
             logger.info("Copied supply adjustment: %s -> %s", source_path, dest_path)
         except Exception as e:
             result.warnings.append(f"Failed to copy supply adjustment: {e}")
+
+    def _pump_dist_settings(self, result: ModelWriteResult) -> dict[str, Any]:
+        """PUMPDIST / PUMPDISTFL (IWFM fork) for the pumping main file.
+
+        The heads file keeps its location relative to the source model's
+        Simulation directory; with PUMPDIST = 2 it is an input and is copied.
+        """
+        option = self.model.metadata.get("pump_dist_option")
+        if option is None:
+            return {}
+        import shutil
+
+        from pyiwfm.io.transport._fortran import windows_relpath
+
+        src = self.model.source_files.get("pump_dist_heads")
+        name = ""
+        if src is not None:
+            source_main = self.model.source_files.get("simulation_main")
+            src_wd = Path(source_main).parent if source_main else Path(src).parent
+            name = windows_relpath(Path(src), src_wd)
+            if int(option) == 2:
+                dst = self.config.get_path("simulation_main").parent / name.replace("\\", "/")
+                try:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
+                    result.files["pump_dist_heads"] = dst
+                except OSError as exc:
+                    result.warnings.append(f"Could not copy PUMPDISTFL {src}: {exc}")
+        return {"pump_dist_option": int(option), "pump_dist_file": name}
 
     def _write_transport(self, result: ModelWriteResult | None = None) -> str:
         """Write the transport component next to the Simulation main file.

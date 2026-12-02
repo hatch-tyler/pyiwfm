@@ -355,6 +355,7 @@ class IWFMRunner:
         )
 
         # Run the preprocessor
+        run_started = datetime.now().timestamp()
         return_code, stdout, stderr, elapsed = self._run_executable(
             self.executables.preprocessor,
             str(main_file) + "\n",
@@ -364,11 +365,11 @@ class IWFMRunner:
 
         # Look for log file
         log_file = work_dir / "PreprocessorMessages.out"
-        log_content = ""
-        if log_file.exists():
-            log_content = log_file.read_text(errors="replace")
+        log_content = _read_fresh_log(log_file, run_started)
+        fatal = _fatal_blocks(log_content + "\n" + stdout)
 
         errors, warnings = self._parse_log_messages(log_content + stdout + stderr)
+        errors = fatal + [e for e in errors if e not in fatal]
 
         # Parse output for model info
         n_nodes = 0
@@ -399,7 +400,7 @@ class IWFMRunner:
                 break
 
         return PreprocessorResult(
-            success=return_code == 0,
+            success=return_code == 0 and not fatal,
             return_code=return_code,
             stdout=stdout,
             stderr=stderr,
@@ -465,6 +466,7 @@ class IWFMRunner:
         )
 
         # Run the simulation
+        run_started = datetime.now().timestamp()
         return_code, stdout, stderr, elapsed = self._run_executable(
             executable,
             str(main_file) + "\n",
@@ -474,11 +476,11 @@ class IWFMRunner:
 
         # Look for log file
         log_file = work_dir / "SimulationMessages.out"
-        log_content = ""
-        if log_file.exists():
-            log_content = log_file.read_text(errors="replace")
+        log_content = _read_fresh_log(log_file, run_started)
+        fatal = _fatal_blocks(log_content + "\n" + stdout)
 
         errors, warnings = self._parse_log_messages(log_content + stdout + stderr)
+        errors = fatal + [e for e in errors if e not in fatal]
 
         # Parse output for simulation info
         n_timesteps = 0
@@ -516,7 +518,7 @@ class IWFMRunner:
                 break
 
         return SimulationResult(
-            success=return_code == 0,
+            success=return_code == 0 and not fatal,
             return_code=return_code,
             stdout=stdout,
             stderr=stderr,
@@ -584,6 +586,7 @@ class IWFMRunner:
         input_text = instructions or (str(budget_file) + "\n")
 
         # Run the budget processor
+        run_started = datetime.now().timestamp()
         return_code, stdout, stderr, elapsed = self._run_executable(
             self.executables.budget,
             input_text,
@@ -593,14 +596,14 @@ class IWFMRunner:
 
         # Look for log file
         log_file = work_dir / "BudgetMessages.out"
-        log_content = ""
-        if log_file.exists():
-            log_content = log_file.read_text(errors="replace")
+        log_content = _read_fresh_log(log_file, run_started)
+        fatal = _fatal_blocks(log_content + "\n" + stdout)
 
         errors, warnings = self._parse_log_messages(log_content + stdout + stderr)
+        errors = fatal + [e for e in errors if e not in fatal]
 
         return BudgetResult(
-            success=return_code == 0 and len(errors) == 0,
+            success=return_code == 0 and not fatal and len(errors) == 0,
             return_code=return_code,
             stdout=stdout,
             stderr=stderr,
@@ -662,6 +665,7 @@ class IWFMRunner:
         input_text = instructions or (str(zbudget_file) + "\n")
 
         # Run the zbudget processor
+        run_started = datetime.now().timestamp()
         return_code, stdout, stderr, elapsed = self._run_executable(
             self.executables.zbudget,
             input_text,
@@ -671,14 +675,14 @@ class IWFMRunner:
 
         # Look for log file
         log_file = work_dir / "ZBudgetMessages.out"
-        log_content = ""
-        if log_file.exists():
-            log_content = log_file.read_text(errors="replace")
+        log_content = _read_fresh_log(log_file, run_started)
+        fatal = _fatal_blocks(log_content + "\n" + stdout)
 
         errors, warnings = self._parse_log_messages(log_content + stdout + stderr)
+        errors = fatal + [e for e in errors if e not in fatal]
 
         return ZBudgetResult(
-            success=return_code == 0 and len(errors) == 0,
+            success=return_code == 0 and not fatal and len(errors) == 0,
             return_code=return_code,
             stdout=stdout,
             stderr=stderr,
@@ -697,3 +701,45 @@ class IWFMRunner:
         return (
             f"IWFMRunner(executables={self.executables.available}, working_dir={self.working_dir})"
         )
+
+
+def _read_fresh_log(log_file: Path, run_started: float) -> str:
+    """Messages file written by this run ("" if missing or left by an earlier run)."""
+    if not log_file.exists():
+        return ""
+    try:
+        if log_file.stat().st_mtime < run_started - 1.0:
+            return ""
+        return log_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+_FATAL_START_RE = re.compile(r"^\*\s*FATAL\s*:?", re.IGNORECASE)
+
+
+def _fatal_blocks(content: str) -> list[str]:
+    """Text of each ``* FATAL:`` block in an IWFM messages file or console output.
+
+    Official IWFM executables exit with status 0 even after a fatal error
+    (the IWFM fork exits with 1), so the messages are the reliable signal.
+    """
+    out: list[str] = []
+    lines = content.splitlines()
+    i = 0
+    while i < len(lines):
+        if _FATAL_START_RE.match(lines[i].strip()):
+            parts: list[str] = []
+            i += 1
+            while i < len(lines):
+                t = lines[i].strip()
+                if not t or set(t) <= {"*"} or _FATAL_START_RE.match(t):
+                    break
+                parts.append(t.lstrip("*").strip())
+                i += 1
+            msg = " ".join(p for p in parts if p)
+            if msg and msg not in out:
+                out.append(msg)
+            continue
+        i += 1
+    return out
