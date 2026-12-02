@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import matplotlib
 
@@ -519,7 +519,7 @@ def plot_budget_stacked(
     ax.set_title(title)
 
     if show_legend:
-        fig.legend(loc=legend_loc)
+        fig.legend(loc=cast(Any, legend_loc))
 
     _rotate_date_labels(ax)
 

@@ -191,14 +191,14 @@ class TestWritePath:
     def test_path_with_value(self):
         buf = io.StringIO()
         p = Path("Simulation/GW_BC.dat")
-        _write_path(buf, p, "BCFL - Boundary conditions file")
+        _write_path(buf, Path("."), p, "BCFL - Boundary conditions file")
         line = buf.getvalue()
         assert str(p) in line
         assert "/ BCFL - Boundary conditions file" in line
 
     def test_path_none(self):
         buf = io.StringIO()
-        _write_path(buf, None, "SUBSFL - Subsidence file")
+        _write_path(buf, Path("."), None, "SUBSFL - Subsidence file")
         line = buf.getvalue()
         # When None, writes empty string as the value
         assert "/ SUBSFL - Subsidence file" in line
@@ -210,7 +210,7 @@ class TestWritePath:
     def test_path_no_description(self):
         buf = io.StringIO()
         p = Path("some/file.dat")
-        _write_path(buf, p)
+        _write_path(buf, Path("."), p)
         line = buf.getvalue()
         # With no description, _write_value uses the no-description branch
         assert "/ " not in line
@@ -218,7 +218,7 @@ class TestWritePath:
 
     def test_path_none_no_description(self):
         buf = io.StringIO()
-        _write_path(buf, None)
+        _write_path(buf, Path("."), None)
         line = buf.getvalue()
         assert line == "     \n"
 

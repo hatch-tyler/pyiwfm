@@ -1137,9 +1137,14 @@ class _V4xWriterBase:
         else:
             f.write(f"   {value}\n")
 
-    @staticmethod
-    def _write_path(f: TextIO, path: Path | None, desc: str = "") -> None:
-        val = str(path) if path else ""
+    #: Directory file names are written relative to (see ``write``)
+    _base_dir: Path | None = None
+
+    def _write_path(self, f: TextIO, path: Path | None, desc: str = "") -> None:
+        from pyiwfm.io.ascii.writer import format_iwfm_path
+
+        base = self._base_dir or Path(getattr(f, "name", ".")).parent
+        val = format_iwfm_path(path, base) if path else ""
         if desc:
             f.write(f"   {val:<40} / {desc}\n")
         else:
@@ -1195,7 +1200,17 @@ class _V4xWriterBase:
 class NonPondedCropWriterV4x(_V4xWriterBase):
     """Writer for IWFM v4.x non-ponded agricultural crop sub-file."""
 
-    def write(self, cfg: NonPondedCropConfigV4x, filepath: Path) -> None:
+    def write(
+        self, cfg: NonPondedCropConfigV4x, filepath: Path, base_dir: Path | None = None
+    ) -> None:
+        """Write *cfg* to *filepath*.
+
+        *base_dir* is the directory IWFM resolves file names against (the
+        Simulation main file's directory); absolute POSIX paths are written
+        relative to it. Defaults to the directory of *filepath*.
+        """
+        filepath = Path(filepath)
+        self._base_dir = Path(base_dir) if base_dir is not None else filepath.parent
         _ensure_parent_dir(filepath)
         with open(filepath, "w", encoding="utf-8") as f:
             self._write_comment(f, "Non-ponded agricultural crop file (v4.x)")
@@ -1305,7 +1320,15 @@ class NonPondedCropWriterV4x(_V4xWriterBase):
 class PondedCropWriterV4x(_V4xWriterBase):
     """Writer for IWFM v4.x ponded agricultural crop sub-file."""
 
-    def write(self, cfg: PondedCropConfigV4x, filepath: Path) -> None:
+    def write(self, cfg: PondedCropConfigV4x, filepath: Path, base_dir: Path | None = None) -> None:
+        """Write *cfg* to *filepath*.
+
+        *base_dir* is the directory IWFM resolves file names against (the
+        Simulation main file's directory); absolute POSIX paths are written
+        relative to it. Defaults to the directory of *filepath*.
+        """
+        filepath = Path(filepath)
+        self._base_dir = Path(base_dir) if base_dir is not None else filepath.parent
         _ensure_parent_dir(filepath)
         v413 = bool(cfg.n_rice or cfg.n_refuge)
         with open(filepath, "w", encoding="utf-8") as f:
@@ -1394,7 +1417,15 @@ class PondedCropWriterV4x(_V4xWriterBase):
 class UrbanWriterV4x(_V4xWriterBase):
     """Writer for IWFM v4.x urban land-use sub-file."""
 
-    def write(self, cfg: UrbanConfigV4x, filepath: Path) -> None:
+    def write(self, cfg: UrbanConfigV4x, filepath: Path, base_dir: Path | None = None) -> None:
+        """Write *cfg* to *filepath*.
+
+        *base_dir* is the directory IWFM resolves file names against (the
+        Simulation main file's directory); absolute POSIX paths are written
+        relative to it. Defaults to the directory of *filepath*.
+        """
+        filepath = Path(filepath)
+        self._base_dir = Path(base_dir) if base_dir is not None else filepath.parent
         _ensure_parent_dir(filepath)
         has_ia = any(r.initial_abstraction is not None for r in cfg.element_data)
         has_coeff = any(r.crop_coeff_column is not None for r in cfg.element_data)
@@ -1456,7 +1487,17 @@ class UrbanWriterV4x(_V4xWriterBase):
 class NativeRiparianWriterV4x(_V4xWriterBase):
     """Writer for IWFM v4.x native/riparian vegetation sub-file."""
 
-    def write(self, cfg: NativeRiparianConfigV4x, filepath: Path) -> None:
+    def write(
+        self, cfg: NativeRiparianConfigV4x, filepath: Path, base_dir: Path | None = None
+    ) -> None:
+        """Write *cfg* to *filepath*.
+
+        *base_dir* is the directory IWFM resolves file names against (the
+        Simulation main file's directory); absolute POSIX paths are written
+        relative to it. Defaults to the directory of *filepath*.
+        """
+        filepath = Path(filepath)
+        self._base_dir = Path(base_dir) if base_dir is not None else filepath.parent
         _ensure_parent_dir(filepath)
         v413 = bool(cfg.n_native or cfg.n_riparian)
         with open(filepath, "w", encoding="utf-8") as f:

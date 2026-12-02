@@ -169,7 +169,7 @@ def convert_rootzone_to_v413(model_dir: Path, ia: float = 0.2, scaling: float = 
     npc.initial_abstraction = const(npc.n_crops, ia)
     npc.crop_coeff_pointers = const(npc.n_crops, 1)
     npc.root_depth_scaling = const(npc.n_crops, scaling)
-    NonPondedCropWriterV4x().write(npc, npf)
+    NonPondedCropWriterV4x().write(npc, npf, base_dir=sim)
 
     pf = path("PFL")
     pc = read_ponded_v4x(pf, sim, n_elem, version="4.12")
@@ -185,7 +185,7 @@ def convert_rootzone_to_v413(model_dir: Path, ia: float = 0.2, scaling: float = 
         for r in pc.decomp_water_pointers
     ]
     pc.root_depth_scaling = const(5, scaling)
-    PondedCropWriterV4x().write(pc, pf)
+    PondedCropWriterV4x().write(pc, pf, base_dir=sim)
 
     uf = path("URBFL")
     uc = read_urban_v4x(uf, sim, n_elem, version="4.12")
@@ -194,7 +194,7 @@ def convert_rootzone_to_v413(model_dir: Path, ia: float = 0.2, scaling: float = 
         row.initial_abstraction = ia
         row.crop_coeff_column = 1
     uc.root_depth_scaling = const(1, scaling)
-    UrbanWriterV4x().write(uc, uf)
+    UrbanWriterV4x().write(uc, uf, base_dir=sim)
 
     nf = path("NVRVFL")
     nc = read_native_riparian_v4x(nf, sim, n_elem, version="4.12")
@@ -210,7 +210,7 @@ def convert_rootzone_to_v413(model_dir: Path, ia: float = 0.2, scaling: float = 
     for ic in nc.initial_conditions:
         ic.moistures = [ic.native_moisture, ic.riparian_moisture]
     nc.root_depth_scaling = const(2, scaling)
-    NativeRiparianWriterV4x().write(nc, nf)
+    NativeRiparianWriterV4x().write(nc, nf, base_dir=sim)
 
     # Crop/habitat coefficient file (Simulation slot 12): one column of 1.0.
     # A full monthly series: IWFM 2026.0.1848 stops with end-of-file when this

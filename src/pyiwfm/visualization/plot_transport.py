@@ -139,9 +139,9 @@ def plot_concentration_map(
     data = results.grid(ti)[layer - 1]  # (iy, ix), row 0 = top
     xs = np.unique(results.x)
     ys = np.unique(results.y)
-    dx = float(np.diff(xs).min()) if xs.size > 1 else 1.0
-    dy = float(np.diff(ys).min()) if ys.size > 1 else 1.0
-    extent = (xs.min() - dx / 2, xs.max() + dx / 2, ys.min() - dy / 2, ys.max() + dy / 2)
+    dx = float(np.min(np.diff(xs))) if xs.size > 1 else 1.0
+    dy = float(np.min(np.diff(ys))) if ys.size > 1 else 1.0
+    extent = (np.min(xs) - dx / 2, np.max(xs) + dx / 2, np.min(ys) - dy / 2, np.max(ys) + dy / 2)
     masked = np.ma.masked_invalid(data)
     if mask_zero:
         masked = np.ma.masked_equal(masked, 0.0)

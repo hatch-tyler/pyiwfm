@@ -10,6 +10,7 @@ defining its own copy.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal, TextIO, overload
 
@@ -199,6 +200,9 @@ def resolve_path(base_dir: Path, filepath: str, *, allow_empty: bool = False) ->
     stripped = filepath.strip()
     if allow_empty and not stripped:
         return None
+    if os.sep == "/":
+        # IWFM models are written on Windows: "GW\GW_MAIN.dat"
+        stripped = stripped.replace("\\", "/")
     path = Path(stripped)
     if path.is_absolute():
         return path

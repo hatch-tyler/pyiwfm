@@ -1263,7 +1263,8 @@ class IWFMObservationManager:
             record = obs.to_dict()
             records.append(record)
 
-        return pd.DataFrame(records)
+        frame: pd.DataFrame = pd.DataFrame(records)
+        return frame
 
     def from_dataframe(self, df: pd.DataFrame) -> None:
         """Load observations from a DataFrame.

@@ -731,7 +731,8 @@ class IWFMParameterManager:
             }
             data.append(row)
 
-        return pd.DataFrame(data)
+        frame: pd.DataFrame = pd.DataFrame(data)
+        return frame
 
     def from_dataframe(self, df: pd.DataFrame) -> None:
         """Load parameter values from a DataFrame.

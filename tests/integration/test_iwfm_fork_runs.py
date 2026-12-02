@@ -47,7 +47,7 @@ def _set_pump_dist(model: Path, option: int, heads_file: Path) -> None:
     cfg = PumpingReader().read(path, base_dir=model / "Simulation")
     cfg.pump_dist_option = option
     cfg.pump_dist_file = heads_file
-    write_pumping_main(cfg, path)
+    write_pumping_main(cfg, path, base_dir=model / "Simulation")
     again = PumpingReader().read(path, base_dir=model / "Simulation")
     assert again.pump_dist_option == option
 

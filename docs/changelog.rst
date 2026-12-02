@@ -288,6 +288,19 @@ Fixed
 Changed
 ~~~~~~~
 
+- **File names written on Linux are read back.**
+
+  - IWFM ends a value at a ``/`` preceded by whitespace, so an absolute
+    POSIX path (``/data/model/heads.bin``) came back blank.
+  - The pumping main, groundwater main and root zone v4.x writers now
+    write such paths relative to ``base_dir``, a new optional argument
+    (the directory IWFM resolves names against). The shared helper is
+    ``pyiwfm.io.ascii.format_iwfm_path``.
+  - Relative paths and Windows absolute paths are written unchanged.
+  - Readers also accept Windows separators on Linux
+    (``Transport\TransportMain.dat``).
+- **Type-checks with current numpy, pandas and matplotlib stubs**, as CI
+  installs them.
 - **Integration tests that run IWFM.**
 
   - ``tests/integration/test_iwfm2026_runs.py`` runs the official

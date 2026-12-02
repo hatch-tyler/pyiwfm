@@ -384,7 +384,8 @@ class ModelQueryAPI:
                 logger.warning("ResultsQuery: variable %r unavailable (%s); filling NaN", var, exc)
                 data[var] = [np.nan] * len(data["id"])
 
-        return pd.DataFrame(data)
+        frame: pd.DataFrame = pd.DataFrame(data)
+        return frame
 
     def export_to_csv(
         self,

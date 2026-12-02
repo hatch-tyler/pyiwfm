@@ -1026,7 +1026,8 @@ class BudgetReader:
                 # No column type info — apply volume factor to everything
                 values = values * volume_factor
 
-        return pd.DataFrame(values, index=index, columns=col_names)
+        frame: pd.DataFrame = pd.DataFrame(values, index=index, columns=col_names)
+        return frame
 
     def get_all_dataframes(self) -> dict[str, pd.DataFrame]:
         """
@@ -1102,7 +1103,8 @@ class BudgetReader:
             annual = []
             for i in range(n_years):
                 annual.append(df.iloc[i * 12 : (i + 1) * 12].sum())
-            return pd.DataFrame(annual)
+            frame: pd.DataFrame = pd.DataFrame(annual)
+            return frame
 
     def get_cumulative(
         self,

@@ -16,6 +16,7 @@ import numpy as np
 from pyiwfm.io.ascii.writer import (
     ensure_parent_dir as _ensure_parent_dir,
 )
+from pyiwfm.io.ascii.writer import format_iwfm_path
 from pyiwfm.io.ascii.writer import (
     write_comment as _write_comment,
 )
@@ -30,12 +31,9 @@ if TYPE_CHECKING:
     from pyiwfm.components.groundwater import AquiferParameters
 
 
-def _write_path(f: TextIO, path: Path | None, description: str = "") -> None:
-    """Write a file path line (or blank if None)."""
-    if path is not None:
-        _write_value(f, str(path), description)
-    else:
-        _write_value(f, "", description)
+def _write_path(f: TextIO, base: Path, path: Path | None, description: str = "") -> None:
+    """Write a file path line (or blank if None); see :func:`format_iwfm_path`."""
+    _write_value(f, format_iwfm_path(path, base), description)
 
 
 def _format_aquifer_params_block(params: AquiferParameters) -> str:
@@ -81,17 +79,23 @@ def _format_initial_heads_block(heads: NDArray[np.float64]) -> str:
     return "".join(parts)
 
 
-def write_gw_main_file(config: GWMainFileConfig, filepath: Path | str) -> Path:
+def write_gw_main_file(
+    config: GWMainFileConfig, filepath: Path | str, base_dir: Path | str | None = None
+) -> Path:
     """Write an IWFM-format GW main file from config.
 
     Args:
         config: Parsed GW main file configuration
         filepath: Output file path
+        base_dir: Directory IWFM resolves the file names against (the
+            Simulation main file's directory); absolute POSIX paths are
+            written relative to it. Defaults to the directory of *filepath*.
 
     Returns:
         Path to written file
     """
     filepath = Path(filepath)
+    base = Path(base_dir) if base_dir is not None else filepath.parent
     _ensure_parent_dir(filepath)
 
     with open(filepath, "w", encoding="utf-8") as f:
@@ -104,11 +108,11 @@ def write_gw_main_file(config: GWMainFileConfig, filepath: Path | str) -> Path:
             f.write(f"#{config.version}\n")
 
         # Sub-file paths
-        _write_path(f, config.bc_file, "BCFL - Boundary conditions file")
-        _write_path(f, config.tile_drain_file, "TDFL - Tile drain file")
-        _write_path(f, config.pumping_file, "PUMPFL - Pumping file")
-        _write_path(f, config.subsidence_file, "SUBSFL - Subsidence file")
-        _write_path(f, config.overwrite_file, "OVRWRTFL - Overwrite file")
+        _write_path(f, base, config.bc_file, "BCFL - Boundary conditions file")
+        _write_path(f, base, config.tile_drain_file, "TDFL - Tile drain file")
+        _write_path(f, base, config.pumping_file, "PUMPFL - Pumping file")
+        _write_path(f, base, config.subsidence_file, "SUBSFL - Subsidence file")
+        _write_path(f, base, config.overwrite_file, "OVRWRTFL - Overwrite file")
 
         # Output conversion factors and units
         _write_value(f, config.head_output_factor, "FACTLTOU")
@@ -119,14 +123,14 @@ def write_gw_main_file(config: GWMainFileConfig, filepath: Path | str) -> Path:
         _write_value(f, config.velocity_output_unit, "UNITVROU")
 
         # Output files
-        _write_path(f, config.velocity_output_file, "VELOUTFL")
-        _write_path(f, config.vertical_flow_output_file, "VFLOWOUTFL")
-        _write_path(f, config.head_all_output_file, "GWALLOUTFL")
-        _write_path(f, config.head_tecplot_file, "HTPOUTFL")
-        _write_path(f, config.velocity_tecplot_file, "VTPOUTFL")
-        _write_path(f, config.budget_output_file, "GWBUDFL")
-        _write_path(f, config.zbudget_output_file, "ZBUDFL")
-        _write_path(f, config.final_heads_file, "FNGWFL")
+        _write_path(f, base, config.velocity_output_file, "VELOUTFL")
+        _write_path(f, base, config.vertical_flow_output_file, "VFLOWOUTFL")
+        _write_path(f, base, config.head_all_output_file, "GWALLOUTFL")
+        _write_path(f, base, config.head_tecplot_file, "HTPOUTFL")
+        _write_path(f, base, config.velocity_tecplot_file, "VTPOUTFL")
+        _write_path(f, base, config.budget_output_file, "GWBUDFL")
+        _write_path(f, base, config.zbudget_output_file, "ZBUDFL")
+        _write_path(f, base, config.final_heads_file, "FNGWFL")
 
         # Debug flag
         _write_value(f, config.debug_flag, "KDEB")
@@ -134,7 +138,7 @@ def write_gw_main_file(config: GWMainFileConfig, filepath: Path | str) -> Path:
         # Hydrograph output section
         _write_value(f, len(config.hydrograph_locations), "NOUTH")
         _write_value(f, config.coord_factor, "FACTXY")
-        _write_path(f, config.hydrograph_output_file, "GWHYDOUTFL")
+        _write_path(f, base, config.hydrograph_output_file, "GWHYDOUTFL")
 
         for loc in config.hydrograph_locations:
             name = loc.name or ""
@@ -145,7 +149,7 @@ def write_gw_main_file(config: GWMainFileConfig, filepath: Path | str) -> Path:
 
         # Face flow output section
         _write_value(f, config.n_face_flow_outputs, "NOUTF")
-        _write_path(f, config.face_flow_output_file, "FCHYDOUTFL")
+        _write_path(f, base, config.face_flow_output_file, "FCHYDOUTFL")
         for spec in config.face_flow_specs:
             f.write(f"     {spec}\n")
 

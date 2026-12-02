@@ -465,8 +465,8 @@ def get_parameter_map(
         "index": index,
         "element_ids": ids,
         "values": [None if not np.isfinite(v) else float(v) for v in values],
-        "min": float(finite.min()) if finite.size else None,
-        "max": float(finite.max()) if finite.size else None,
+        "min": float(np.min(finite)) if finite.size else None,
+        "max": float(np.max(finite)) if finite.size else None,
         "land_uses": available,
         "categories": labels,
     }

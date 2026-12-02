@@ -126,15 +126,15 @@ class ConcentrationResults:
 
     @property
     def nx(self) -> int:
-        return int(self.ix.max()) if self.ix.size else 0
+        return int(np.max(self.ix)) if self.ix.size else 0
 
     @property
     def ny(self) -> int:
-        return int(self.iy.max()) if self.iy.size else 0
+        return int(np.max(self.iy)) if self.iy.size else 0
 
     @property
     def n_layers(self) -> int:
-        return int(self.layer.max()) if self.layer.size else 0
+        return int(np.max(self.layer)) if self.layer.size else 0
 
     def grid(self, t: int | str) -> NDArray[np.float64]:
         """Concentrations at one time as ``(layer, iy, ix)`` (row 0 = top)."""
@@ -146,10 +146,10 @@ class ConcentrationResults:
     def extent(self) -> tuple[float, float, float, float]:
         """(xmin, xmax, ymin, ymax) of the grid points."""
         return (
-            float(self.x.min()),
-            float(self.x.max()),
-            float(self.y.min()),
-            float(self.y.max()),
+            float(np.min(self.x)),
+            float(np.max(self.x)),
+            float(np.min(self.y)),
+            float(np.max(self.y)),
         )
 
 

@@ -424,7 +424,7 @@ class AppGrid:
         """Return bounding box as (xmin, ymin, xmax, ymax)."""
         x = self.x
         y = self.y
-        return (float(x.min()), float(y.min()), float(x.max()), float(y.max()))
+        return (float(np.min(x)), float(np.min(y)), float(np.max(x)), float(np.max(y)))
 
     def get_node(self, node_id: int) -> Node:
         """Get a node by ID. Raises KeyError if not found."""

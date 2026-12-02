@@ -11,34 +11,42 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pyiwfm.io.ascii.writer import format_iwfm_path as _iwfm_name
 from pyiwfm.io.ascii.writer import open_iwfm_file as _open_iwfm_file
 from pyiwfm.io.ascii.writer import write_element_group as _write_element_group
 from pyiwfm.io.ascii.writer import write_value as _write_value
 from pyiwfm.io.groundwater.pumping import PumpingConfig
 
 
-def write_pumping_main(config: PumpingConfig, filepath: Path | str) -> Path:
+def write_pumping_main(
+    config: PumpingConfig, filepath: Path | str, base_dir: Path | str | None = None
+) -> Path:
     """Write the pumping main file (dispatcher).
 
     Args:
         config: Pumping configuration
         filepath: Output file path
+        base_dir: Directory the file names are written relative to: the
+            directory IWFM resolves them against (the Simulation main
+            file's directory). Defaults to the directory of *filepath*,
+            matching :class:`PumpingReader`'s default.
 
     Returns:
         Path to written file
     """
     filepath = Path(filepath)
+    base = Path(base_dir) if base_dir is not None else filepath.parent
     with _open_iwfm_file(filepath, "IWFM Pumping Main File") as f:
         if config.version:
             f.write(f"#{config.version}\n")
 
-        _write_value(f, str(config.well_file or ""), "Well specification file")
-        _write_value(f, str(config.elem_pump_file or ""), "Element pumping file")
-        _write_value(f, str(config.ts_data_file or ""), "Time series data file")
-        _write_value(f, str(config.output_file or ""), "Output file")
+        _write_value(f, _iwfm_name(config.well_file, base), "Well specification file")
+        _write_value(f, _iwfm_name(config.elem_pump_file, base), "Element pumping file")
+        _write_value(f, _iwfm_name(config.ts_data_file, base), "Time series data file")
+        _write_value(f, _iwfm_name(config.output_file, base), "Output file")
         if config.pump_dist_option is not None:
             _write_value(f, config.pump_dist_option, "PUMPDIST")
-            _write_value(f, str(config.pump_dist_file or ""), "PUMPDISTFL")
+            _write_value(f, _iwfm_name(config.pump_dist_file, base), "PUMPDISTFL")
     return filepath
 
 

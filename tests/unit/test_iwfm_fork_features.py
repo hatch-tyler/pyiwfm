@@ -79,7 +79,7 @@ class TestPumpDist:
             _pump_main(tmp_path, "   2   / PUMPDIST\n   heads.bin   / PUMPDISTFL\n")
         )
         out = tmp_path / "out" / "Pump_MAIN.dat"
-        write_pumping_main(cfg, out)
+        write_pumping_main(cfg, out, base_dir=tmp_path)
         again = PumpingReader().read(out, base_dir=tmp_path)
         assert again.pump_dist_option == 2
         assert again.pump_dist_file == cfg.pump_dist_file

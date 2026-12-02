@@ -269,9 +269,10 @@ def read_pest_res(
                 }
             )
 
-    return pd.DataFrame(
+    frame: pd.DataFrame = pd.DataFrame(
         rows, columns=["name", "group", "observed", "simulated", "residual", "weight"]
     )
+    return frame
 
 
 class PestPostProcessor:

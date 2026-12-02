@@ -62,6 +62,7 @@ from pyiwfm.io.ascii.reader import (
 )
 from pyiwfm.io.ascii.writer import (
     ensure_parent_dir,
+    format_iwfm_path,
     open_iwfm_file,
     write_comment,
     write_element_group,
@@ -88,6 +89,7 @@ __all__ = [
     "open_iwfm_file",
     "write_comment",
     "write_element_group",
+    "format_iwfm_path",
     "write_value",
     # comment_extractor.py
     "CommentExtractor",

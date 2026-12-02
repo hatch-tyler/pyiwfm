@@ -650,7 +650,8 @@ class ZBudgetReader:
             available = [c for c in data_columns if c in df.columns]
             df = df[available]
 
-        return df
+        frame: pd.DataFrame = df
+        return frame
 
     def get_all_zones_dataframe(
         self,
@@ -686,7 +687,8 @@ class ZBudgetReader:
         else:
             zindex = pd.Index(times, name="Time")
 
-        return pd.DataFrame(zone_data, index=zindex)
+        frame: pd.DataFrame = pd.DataFrame(zone_data, index=zindex)
+        return frame
 
     def get_monthly_averages(
         self,
@@ -749,7 +751,8 @@ class ZBudgetReader:
             annual = []
             for i in range(n_years):
                 annual.append(df.iloc[i * 12 : (i + 1) * 12].sum())
-            return pd.DataFrame(annual)
+            frame: pd.DataFrame = pd.DataFrame(annual)
+            return frame
 
     def get_water_balance(
         self,
@@ -807,7 +810,8 @@ class ZBudgetReader:
 
         result["Net Balance"] = result["Total Inflow"] - result["Total Outflow"]
 
-        return result
+        frame: pd.DataFrame = result
+        return frame
 
     def to_csv(
         self,

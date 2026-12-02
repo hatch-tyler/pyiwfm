@@ -17,6 +17,7 @@ Canonical helpers
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -63,6 +64,30 @@ def write_value(f: TextIO, value: object, description: str = "") -> None:
         f.write(f"     {value!s:<30s}  / {description}\n")
     else:
         f.write(f"     {value}\n")
+
+
+def format_iwfm_path(path: Path | str | None, base_dir: Path | str) -> str:
+    """File name as it can be written into an IWFM input file.
+
+    IWFM (and pyiwfm's readers) end a value at a ``/`` preceded by
+    whitespace: an absolute POSIX path such as ``/data/model/heads.bin``
+    reads back as a blank value. Such paths are written relative to
+    *base_dir*, the directory IWFM resolves the name against. Relative
+    paths and Windows absolute paths (``C:\\...``) are written unchanged.
+
+    Parameters
+    ----------
+    path : Path, str or None
+        The file name; ``None`` gives an empty string.
+    base_dir : Path or str
+        Directory the name is resolved against when the file is read.
+    """
+    if path is None:
+        return ""
+    text = str(path)
+    if not text.startswith("/"):
+        return text
+    return os.path.relpath(text, base_dir)
 
 
 def ensure_parent_dir(filepath: Path) -> None:
