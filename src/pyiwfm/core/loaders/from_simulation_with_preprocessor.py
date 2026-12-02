@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pyiwfm.core.loaders._common import (
     _COMPONENT_LOAD_EXCEPTIONS,
@@ -179,6 +179,7 @@ def load_from_simulation_with_preprocessor(
         model.source_files["transport_main"] = _resolve_path(
             base_dir, str(sim_config.transport_file)
         )
+        _load_transport(model, model.source_files["transport_main"], base_dir, sim_config)
     if sim_config.title_lines:
         model.metadata["title_lines"] = sim_config.title_lines
 
@@ -1424,3 +1425,28 @@ def load_from_simulation_with_preprocessor(
     _resolve_stream_node_coordinates(model)
     _finalize_collected_errors(model, strict)
     return model
+
+
+def _load_transport(model: IWFMModel, main_file: Path, base_dir: Path, sim_config: Any) -> None:
+    """Read the transport component (Simulation main slot 13) into ``model.transport``."""
+    if not main_file.exists():
+        logger.warning("Transport main file not found: %s", main_file)
+        return
+    try:
+        from pyiwfm.io.simulation.reader import _format_iwfm_datetime
+        from pyiwfm.io.transport.reader import read_transport
+
+        node_ids = sorted(model.mesh.nodes.keys()) if model.mesh is not None else None
+        begin = None
+        start = getattr(sim_config, "start_date", None)
+        if start is not None:
+            begin = _format_iwfm_datetime(start)
+        model.transport = read_transport(
+            main_file,
+            working_dir=base_dir,
+            node_ids=node_ids,
+            n_layers=model.n_layers if model.stratigraphy is not None else None,
+            simulation_begin=begin,
+        )
+    except _COMPONENT_LOAD_EXCEPTIONS as exc:
+        logger.warning("Failed to read transport component %s: %s", main_file, exc)

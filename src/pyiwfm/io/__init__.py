@@ -525,6 +525,13 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "TimeStepInfo": ("pyiwfm.io.budget", "TimeStepInfo"),
     "excel_julian_to_datetime": ("pyiwfm.io.budget", "excel_julian_to_datetime"),
     "julian_to_datetime": ("pyiwfm.io.budget", "julian_to_datetime"),
+    # transport component (IWFM 2026.0.1848+)
+    "TransportConfig": ("pyiwfm.io.transport", "TransportConfig"),
+    "read_transport": ("pyiwfm.io.transport", "read_transport"),
+    "write_transport": ("pyiwfm.io.transport", "write_transport"),
+    "read_concentrations": ("pyiwfm.io.transport", "read_concentrations"),
+    "read_particle_paths": ("pyiwfm.io.transport", "read_particle_paths"),
+    "read_tecplot_velocities": ("pyiwfm.io.transport", "read_tecplot_velocities"),
     # budget_excel (pandas + openpyxl)
     "budget_control_to_excel": ("pyiwfm.io.budget.excel", "budget_control_to_excel"),
     "budget_to_excel": ("pyiwfm.io.budget.excel", "budget_to_excel"),

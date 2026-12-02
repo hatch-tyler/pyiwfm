@@ -255,6 +255,7 @@ class TestCompleteModelWriterPassThrough:
         model = MagicMock()
         model.lakes = None
         model.supply_adjustment = None
+        model.transport = None  # referenced but not readable
         model.source_files = {
             "kc_ts": tmp_path / "src" / "KC.dat",
             "transport_main": tmp_path / "src" / "TransportMain.dat",
@@ -275,3 +276,31 @@ class TestCompleteModelWriterPassThrough:
         assert config.kc_file is not None and config.kc_file.name == "CropHabitatCoef.dat"
         assert config.transport_file is None
         assert any("Transport component" in w for w in result.warnings)
+
+    def test_transport_component_written(self, tmp_path: Path) -> None:
+        from unittest.mock import MagicMock
+
+        from pyiwfm.io.config import ModelWriteConfig
+        from pyiwfm.io.model_writer import CompleteModelWriter, ModelWriteResult
+        from pyiwfm.io.transport import read_transport
+
+        model = MagicMock()
+        model.lakes = None
+        model.supply_adjustment = None
+        model.transport = read_transport(
+            FIXTURES / "Transport/Case2/TransportMain.dat", FIXTURES, list(range(1, 442)), 2
+        )
+        model.source_files = {"simulation_main": FIXTURES / "Simulation_MAIN.IN"}
+        model.metadata = {}
+        writer = CompleteModelWriter(model, ModelWriteConfig(output_dir=tmp_path / "out"))
+        result = ModelWriteResult()
+        sim_path = writer._write_simulation_main(result)
+
+        config = IWFMSimulationReader().read(sim_path)
+        assert config.transport_file is not None
+        main = sim_path.parent / str(config.transport_file).replace("\\", "/")
+        assert main.exists()
+        assert "transport_lagrangian" in result.files
+        again = read_transport(main, sim_path.parent, list(range(1, 442)), 2)
+        assert again.solute is not None and again.solute.lagrangian is not None
+        assert len(again.solute.lagrangian.sources) == 20

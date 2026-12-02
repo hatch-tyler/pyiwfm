@@ -825,6 +825,32 @@ class CompleteModelWriter:
         except Exception as e:
             result.warnings.append(f"Failed to copy supply adjustment: {e}")
 
+    def _write_transport(self, result: ModelWriteResult | None = None) -> str:
+        """Write the transport component next to the Simulation main file.
+
+        Returns the slot-13 entry (relative to the Simulation main file).
+        Saved-flow and output file names keep their location relative to
+        the source model's Simulation directory (e.g. ``..\\Results\\...``).
+        """
+        from pyiwfm.io.transport._fortran import windows_relpath
+        from pyiwfm.io.transport.writer import write_transport
+
+        assert self.model.transport is not None
+        sim_main = self.config.get_path("simulation_main")
+        working_dir = sim_main.parent
+        source_main = self.model.source_files.get("simulation_main")
+        source_wd = Path(source_main).parent if source_main else None
+        files = write_transport(
+            self.model.transport,
+            working_dir / "Transport",
+            working_dir,
+            source_working_dir=source_wd,
+        )
+        if result is not None:
+            for role, path in files.items():
+                result.files[f"transport_{role}"] = path
+        return windows_relpath(files["main"], working_dir)
+
     def _write_simulation_main(self, result: ModelWriteResult | None = None) -> Path:
         """Write the Simulation_MAIN.IN file referencing all components."""
         from pyiwfm.io.simulation.writer import (
@@ -910,12 +936,14 @@ class CompleteModelWriter:
         if self.model.source_files.get("kc_ts"):
             sim_config.kc_file = self.config.get_relative_path("simulation_main", "kc")
 
-        # Slot 13: transport component (IWFM 2026.0.1848+). Not yet written by
-        # pyiwfm, so the reference is dropped rather than left pointing at
-        # files that were not copied.
-        if self.model.source_files.get("transport_main") and result is not None:
+        # Slot 13: transport component (IWFM 2026.0.1848+)
+        from pyiwfm.io.transport.config import TransportConfig
+
+        if isinstance(getattr(self.model, "transport", None), TransportConfig):
+            sim_config.transport_file = self._write_transport(result)
+        elif self.model.source_files.get("transport_main") and result is not None:
             result.warnings.append(
-                "Transport component (Simulation main slot 13) is not written yet; "
+                "Transport component (Simulation main slot 13) could not be read; "
                 f"the reference to {self.model.source_files['transport_main']} was omitted"
             )
 

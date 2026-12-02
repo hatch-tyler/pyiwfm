@@ -1,0 +1,38 @@
+C*******************************************************************************
+C
+C                  INTEGRATED WATER FLOW MODEL (IWFM)
+C
+C*******************************************************************************
+C
+C                       TRANSPORT MANAGER DATA FILE
+C                          Transport Component
+C               
+C
+C             Project:  IWFM Public Release
+C                       California Department of Water Resources
+C                       October, 2026
+C             Filename: TransportMain.dat
+C
+C*******************************************************************************
+C                         File Description:
+C
+C   This data file contains solute transport and particle tracking
+C   main file names and common data required to run both solute transport and
+C   particle tracking simulations
+C
+C*******************************************************************************
+C                   Input and Output Data File Names
+C
+C   SLFL ; Solute Transport data file (max. 1000 characters)
+C           * Leave blank if solute transport is not simulated
+C   PTFL ; Particle Tracking data file (max. 1000 characters)
+C           * Leave blank if particle tracking is not simulated
+C   CDFL ; Common data file for transport simulations (max. 1000 characters)
+C
+C-------------------------------------------------------------------------------
+C       VALUE                                    DESCRIPTION
+C-------------------------------------------------------------------------------
+                                                   / SLFL      
+    Transport\Case1\ParticleTrackingBackward.dat   / PTFL  
+    Transport\Case1\TransportCommonData.dat        / CDFL
+

@@ -36,6 +36,50 @@ Added
   groundwater budget had one.
 - ``pyiwfm.io.budget.build_water_balance`` builds the model-wide flows
   between components that the viewer's Sankey diagram draws.
+- **Transport component** (P2 of the IWFM 2026 work): new
+  ``pyiwfm.io.transport`` package. It reads and writes all 8 transport
+  input files (``read_transport`` / ``write_transport``):
+
+  - transport main;
+  - common data, including saved-flow settings;
+  - porosity, dispersivity and initial concentration (option 1 or 2);
+  - solute main;
+  - Lagrangian solute;
+  - particle tracking.
+
+  It also reads the outputs:
+
+  - ``read_concentrations`` (``.grid(t)`` gives (layer, row, column)
+    arrays);
+  - ``read_particle_paths``;
+  - the groundwater Tecplot velocity file used as saved flow
+    (``read_tecplot_velocities`` / ``iter_tecplot_velocities``).
+
+  ``lagrangian_grid`` computes the concentration grid as IWFM builds it.
+
+  The model loader fills ``IWFMModel.transport`` from Simulation slot 13,
+  and ``CompleteModelWriter`` writes the component. Saved-flow and output
+  file names keep their location relative to the source model. IWFM
+  2026.0.1848 run on pyiwfm-written versions of the sample's Case 1
+  (backward particle tracking) and Case 2 (solute transport) produces
+  byte-identical outputs.
+
+  The readers reproduce how IWFM reads these files and warn about its
+  quirks:
+
+  - option-2 layer rows need a dummy leading value;
+  - DX/DY are swapped in the grid counts;
+  - the ROW/COLUMN header labels are swapped;
+  - FACTHD only scales the velocity cap;
+  - a zero dispersivity ratio closes the solute file;
+  - the source Z check re-tests X;
+  - tokens are truncated to 16 characters;
+  - TRACKTYPE is case-sensitive and cut to 8 characters;
+  - the transport BDT only sets the step count;
+  - upstream IWFM cuts names at the first ``/``.
+
+  Where IWFM itself stops, pyiwfm raises ``FileFormatError`` with IWFM's
+  message.
 - **Root zone v4.13 land-use files** (P1 of the IWFM 2026 work). Before
   this, pyiwfm could not read v4.13 non-ponded, ponded, urban or
   native/riparian files. The v4.x readers and writers now handle:

@@ -1,0 +1,154 @@
+C*******************************************************************************
+C
+C                  INTEGRATED WATER FLOW MODEL (IWFM)
+C
+C*******************************************************************************
+C
+C                     PARTICLE TRACKING DATA FILE
+C                         Transport Component
+C               
+C
+C             Project:  IWFM Public Release
+C                       California Department of Water Resources
+C                       October, 2026
+C             Filename: ParticleTrackingBackward.dat
+C
+C*******************************************************************************
+C                         File Description:
+C
+C   This data file contains data required to run particle tracking simulation
+C   
+C
+C*******************************************************************************
+C                     Particle Tracking Data Specifications
+C
+C   RELSKIP ; Particle release frequency specified in number of simulation timesteps 
+C   OUTSKIP ; Number of timesteps to skip between each output of the simulation results
+C   BDT     ; Beginning simulation date and time
+C              * Use MM/DD/YYYY_hh:mm format (midnight is 24:00)
+C   EDT     ; Ending simulation date and time
+C              * Use MM/DD/YYYY_hh:mm format (midnight is 24:00)
+C
+C-------------------------------------------------------------------------------
+C   VALUE                     DESCRIPTION                                              
+C-------------------------------------------------------------------------------
+    60                        / RELSKIP       
+    12                        / OUTSKIP         
+    09/30/1990_24:00          / BDT                 
+    09/30/2020_24:00          / EDT      
+C-------------------------------------------------------------------------------
+C                             Domain Data 
+C
+C   The following is related to solute transport domain data, which can be full 
+C   flow domain or a sub-domain of the flow model domain. 
+C
+C-------------------------------------------------------------------------------
+C   Coordinates of lower left corner of the domain:
+C
+C     X_LWRLFT ; X coordinate of the lower left corner of the domain; [L]
+C     Y_LWRLFT ; Y coordinate of the lower left corner of the domain; [L]
+C     Z_LWRLFT ; Z coordinate of the lower left corner of the domain; [L]
+C
+C-------------------------------------------------------------------------------
+C    X_LWRLFT     Y_LWRLFT     Z_LWRLFT
+C-------------------------------------------------------------------------------
+     1804440.0    14435520.0   -110.0           
+C-------------------------------------------------------------------------------
+C   Coordinates of upper right corner of the domain:
+C
+C     X_UPRRGT ; X coordinate of the upper right corner of the domain; [L]
+C     Y_UPRRGT ; Y coordinate of the upper right corner of the domain; [L]
+C     Z_UPRRGT ; Z coordinate of the upper right corner of the domain; [L]
+C
+C-------------------------------------------------------------------------------
+C    X_UPRRGT     Y_UPRRGT     Z_UPRRGT
+C-------------------------------------------------------------------------------
+     1935672.0    14566752.0   500.00       
+C-------------------------------------------------------------------------------
+C                             Particle Data 
+C
+C   NUMPAR   ; Total number of Lagrangian particles used
+C   TRACKTYPE; Particle tracking type 
+C               * Enter FORWARD : Forward tracking
+C                       BACKWARD: Backward tracking
+C   SOLNTYPE ; Solution type
+C               * Enter 1 : 1st Order Euler's Method
+C                       2 : 2nd Order Runge Kutta Method (RK2)
+C                       3 : 3rd Order Runge Kutta Method (RK4)
+C
+C-------------------------------------------------------------------------------
+C   VALUE                     DESCRIPTION                                              
+C-------------------------------------------------------------------------------
+    1000                      / NUMPAR  
+    BACKWARD                  / TRACKTYPE  
+    3                         / SOLNTYPE
+C-------------------------------------------------------------------------------
+C                  Particle Release Locations and Times
+C
+C   NUMSRC     ;  Number of contaminant sources
+C   X_SRC      ;  X coordinate of the source; [L]
+C   Y_SRC      ;  Y coordinate of the source; [L]
+C   Z_SRC      ;  Z coordinate of the source; [L]
+C   TSTART_SRC ;  Beginning date and time for the source
+C                  * Use MM/DD/YYYY_hh:mm format (midnight is 24:00)
+C   TEND_SRC   ;  Ending date and time for the source
+C                  * Use MM/DD/YYYY_hh:mm format (midnight is 24:00)
+C-------------------------------------------------------------------------------
+C   VALUE                     DESCRIPTION                                              
+C-------------------------------------------------------------------------------
+    40                        / NUMSRC
+C-------------------------------------------------------------------------------
+C   X_SRC       Y_SRC         Z_SRC   TSTART_SRC          TEND_SRC   
+C-------------------------------------------------------------------------------
+   1893021.68   14458485.60   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1891099.81   14463125.41   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1886460.00   14465047.28   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1881820.19   14463125.41   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1879898.32   14458485.60   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1881820.19   14453845.79   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1886460.00   14451923.92   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1891099.81   14453845.79   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1893021.68   14497855.20   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1891099.81   14502495.01   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1886460.00   14504416.88   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1881820.19   14502495.01   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1879898.32   14497855.20   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1881820.19   14493215.39   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1886460.00   14491293.52   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1891099.81   14493215.39   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1893021.68   14543786.40   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1891099.81   14548426.21   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1886460.00   14550348.08   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1881820.19   14548426.21   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1879898.32   14543786.40   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1881820.19   14539146.59   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1886460.00   14537224.72   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1891099.81   14539146.59   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1899583.28   14478170.40   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1897661.41   14482810.21   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1893021.60   14484732.08   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1888381.79   14482810.21   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1886459.92   14478170.40   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1888381.79   14473530.59   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1893021.60   14471608.72   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1897661.41   14473530.59   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1899583.28   14524101.60   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1897661.41   14528741.41   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1893021.60   14530663.28   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1888381.79   14528741.41   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1886459.92   14524101.60   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1888381.79   14519461.79   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1893021.60   14517539.92   50.0  09/30/1990_24:00    09/30/2020_24:00       
+   1897661.41   14519461.79   50.0  09/30/1990_24:00    09/30/2020_24:00       
+C-------------------------------------------------------------------------------
+C                           Output File Name
+C
+C  PARTRCKOUT ; Particle tracking simulation results output 
+C                filename (max. 1000 characters)
+C
+C-------------------------------------------------------------------------------
+C   VALUE                                               DESCRIPTION                                              
+C-------------------------------------------------------------------------------
+    ..\Results\BackwardParticleTrackingPathLine.out     / PARTRCKOUT
+
+

@@ -83,6 +83,7 @@ if TYPE_CHECKING:
     from pyiwfm.core.mesh import AppGrid
     from pyiwfm.core.stratigraphy import Stratigraphy
     from pyiwfm.io.supply_adjust import SupplyAdjustment
+    from pyiwfm.io.transport.config import TransportConfig
 
 
 @dataclass
@@ -104,6 +105,7 @@ class IWFMModel:
         rootzone: Root zone component (RootZone) - crop types, soil params, land use
         small_watersheds: Small Watershed component (AppSmallWatershed)
         unsaturated_zone: Unsaturated Zone component (AppUnsatZone)
+        transport: Transport component inputs (IWFM 2026.0.1848+, Simulation slot 13)
         supply_adjustment: Parsed supply adjustment specification data
         metadata: Additional model metadata
     """
@@ -117,6 +119,7 @@ class IWFMModel:
     rootzone: RootZone | None = None
     small_watersheds: AppSmallWatershed | None = None
     unsaturated_zone: AppUnsatZone | None = None
+    transport: TransportConfig | None = None
     supply_adjustment: SupplyAdjustment | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     source_files: dict[str, Path] = field(default_factory=dict)
