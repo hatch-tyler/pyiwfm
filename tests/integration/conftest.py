@@ -274,10 +274,14 @@ def iwfm_executables(sample_model_path_session: Path):  # noqa: ANN201
         if d.exists()
     ]
 
+    from pyiwfm.core.exceptions import PyIWFMError
+
     mgr = IWFMExecutableManager(search_paths=search_paths)
     try:
         exes = mgr.find_or_download()
-    except RuntimeError:
+    except (RuntimeError, PyIWFMError, OSError):
+        # No build for this platform (e.g. no official Linux 2026 build) or
+        # the download failed (offline)
         pytest.skip("IWFM executables not available (local search and GitHub download failed)")
 
     if not exes.preprocessor or not exes.simulation:
@@ -302,3 +306,71 @@ def simulation_exe(iwfm_executables) -> Path:  # noqa: ANN001
     if exe is None or not exe.exists():
         pytest.skip("Simulation executable not found")
     return exe
+
+
+# ---------------------------------------------------------------------------
+# Short (2-year) runs of the sample model with the official executables
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def short_sample(tmp_path_factory, sample_model_path_session: Path, iwfm_executables):  # noqa: ANN001, ANN201
+    """Sample model cut to 2 years with the PreProcessor already run.
+
+    Tests copy this directory (``iwfm_run_helpers.copy_model``) before
+    changing anything.
+    """
+    from tests.integration.iwfm_run_helpers import prepare_short_sample
+
+    dest = tmp_path_factory.mktemp("short_sample") / "SampleModel"
+    return prepare_short_sample(sample_model_path_session, dest, iwfm_executables)
+
+
+@pytest.fixture(scope="session")
+def short_flow_run(tmp_path_factory, short_sample: Path, iwfm_executables):  # noqa: ANN001, ANN201
+    """The 2-year flow simulation (monthly main file) of the sample, run once.
+
+    Its Results/ hold the budgets plus the Tecplot velocity and all-node head
+    files that the sample's transport Cases 1 and 2 read as saved flow.
+    """
+    from tests.integration.iwfm_run_helpers import copy_model, run_simulation
+
+    model = copy_model(short_sample, tmp_path_factory.mktemp("flow_run") / "SampleModel")
+    sim = run_simulation(model, "Simulation_Monthly_MAIN.IN", iwfm_executables)
+    assert sim.success, f"flow run failed: {sim.errors[:5]}"
+    return model
+
+
+# ---------------------------------------------------------------------------
+# IWFM fork (2026.0.1848.rev) runs: opt-in
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def fork_executables():  # noqa: ANN201
+    """Executables of the IWFM fork, from ``IWFM_FORK_BIN`` (skips if unset)."""
+    from pyiwfm.runner.runner import find_iwfm_executables
+
+    env = os.environ.get("IWFM_FORK_BIN")
+    if not env or not Path(env).exists():
+        pytest.skip("IWFM_FORK_BIN not set (directory with the IWFM fork's executables)")
+    exes = find_iwfm_executables(search_paths=[Path(env)])
+    if not exes.preprocessor or not exes.simulation:
+        pytest.skip(f"IWFM fork executables not found in {env}")
+    return exes
+
+
+@pytest.fixture(scope="session")
+def fork_short_sample(tmp_path_factory, fork_executables):  # noqa: ANN001, ANN201
+    """2-year sample model for the fork (``IWFM_FORK_SAMPLE_DIR``, DSS-7 data).
+
+    The fork reads DSS-7 files only; the official sample's TSDATA_IN.DSS is
+    DSS-6, so a converted copy of the sample is needed.
+    """
+    from tests.integration.iwfm_run_helpers import prepare_short_sample
+
+    env = os.environ.get("IWFM_FORK_SAMPLE_DIR")
+    if not env or not Path(env).exists():
+        pytest.skip("IWFM_FORK_SAMPLE_DIR not set (sample model with DSS-7 time series)")
+    dest = tmp_path_factory.mktemp("fork_sample") / "SampleModel"
+    return prepare_short_sample(Path(env), dest, fork_executables)

@@ -110,8 +110,15 @@ jobs:
       - run: pytest tests/unit/test_webapi_smoke.py -v
 
   integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Windows runs IWFM itself: the 2026.0.1848 sample zip ships the official
+    # Windows executables in SampleModel/Bin. There is no official Linux
+    # build, so on Linux the tests that run IWFM skip and the rest run.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -121,16 +128,24 @@ jobs:
       - name: Cache IWFM sample model
         uses: actions/cache@v5
         with:
-          path: ~/.cache/pyiwfm/iwfm-2025.0.1747
-          key: iwfm-sample-model-2025.0.1747
+          path: ~/.cache/pyiwfm/iwfm-2026.0.1848
+          key: iwfm-sample-model-2026.0.1848
 
       - name: Cache IWFM executables
         uses: actions/cache@v5
         with:
           path: ~/.pyiwfm/bin
-          key: iwfm-executables-2025.0.1747-linux
+          key: iwfm-executables-2026.0.1848-${{ runner.os }}
 
       - name: Install gmsh runtime deps
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libglu1-mesa
       - run: pip install -e ".[all,dev]"
-      - run: pytest tests/integration/ -n auto -v --tb=short
+      - name: Integration tests (Linux)
+        if: runner.os == 'Linux'
+        run: pytest tests/integration/ -n auto -v --tb=short
+      - name: Integration tests (Windows, runs IWFM)
+        if: runner.os == 'Windows'
+        # The unified roundtrip runs the 30-year model twice per test; it is
+        # left to local runs (pytest -m roundtrip).
+        run: pytest tests/integration/ -n auto -v --tb=short -m "not roundtrip"

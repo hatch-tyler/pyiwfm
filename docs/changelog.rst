@@ -288,6 +288,25 @@ Fixed
 Changed
 ~~~~~~~
 
+- **Integration tests that run IWFM.**
+
+  - ``tests/integration/test_iwfm2026_runs.py`` runs the official
+    2026.0.1848 executables on a 2-year copy of the sample (about 2
+    minutes). It checks:
+
+    - budget balances against IWFM's Discrepancy columns;
+    - that pyiwfm-written root zone v4.13 files reproduce v4.12 exactly,
+      and change results when IA or scaling change;
+    - byte-identical transport outputs from pyiwfm-written files;
+    - the coupled transport Case 3;
+    - the output readers;
+    - that a fatal input error counts as a failed run.
+  - ``tests/integration/test_iwfm_fork_runs.py`` (opt-in) runs the IWFM
+    fork: PUMPDIST record and replay, KOPTDV 111 and exit status 1.
+  - The full-length sample run now runs the PreProcessor first and
+    requires a successful run. Before, it passed without running anything.
+  - CI runs the integration tests on Windows too, where the official
+    executables exist.
 - **Executable downloads default to official IWFM 2026.0.1848.**
 
   - ``IWFMExecutableManager`` (and ``pyiwfm run --download-executables``)

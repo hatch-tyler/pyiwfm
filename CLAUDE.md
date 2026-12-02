@@ -31,6 +31,9 @@ Integration tests require model data via environment variables:
 - `IWFM_SAMPLE_MODEL_DIR` — path to IWFM Sample Model dir (auto-downloads from CNRA if unset; see `tests/integration/conftest.py`)
 - `C2VSIMCG_DIR` — path to C2VSimCG model dir (required for C2VSimCG-specific tests)
 - `C2VSIMFG_DIR` — path to C2VSimFG model dir (enables fine-grid tests such as `tests/integration/test_stratigraphy_roundtrip.py` and `tests/integration/test_calibration_c2vsimfg.py`)
+- `IWFM_FORK_BIN` + `IWFM_FORK_SAMPLE_DIR` — opt-in runs of the IWFM fork (2026.0.1848.rev) in `tests/integration/test_iwfm_fork_runs.py` (PUMPDIST, KOPTDV 110/111, exit status). The fork reads DSS-7 only, so the sample dir must hold DSS-7 time series.
+
+Tests that run IWFM use the official executables shipped in the sample's `Bin/` (Windows; no official Linux 2026 build, so they skip on Linux). `tests/integration/test_iwfm2026_runs.py` cuts the sample to 2 years (`iwfm_run_helpers.py`, session fixtures `short_sample` / `short_flow_run`) and checks budgets, root zone v4.13, transport and runner behaviour against IWFM in ~2 minutes.
 - `C2VSIMFG_SUBS_HDF` — explicit path to the C2VSimFG `SubsidenceAll.hdf`; alternatively `C2VSIMFG_DIR` is searched for `Results/C2VSimFG_SubsidenceAll.hdf` (unskips the 3 tests in `tests/unit/test_results_extraction_subsidence.py`)
 
 The `[dev]` extra depends on `[mesh]`, so `pip install -e ".[dev]"` gives a full test env (triangle + gmsh wrappers run). `pytest-benchmark` and `hypothesis` are also in `[dev]`; lean installs that skip `[dev]` still collect the rest of the suite cleanly via `pytest.importorskip` guards.
