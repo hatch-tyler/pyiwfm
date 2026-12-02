@@ -36,6 +36,19 @@ Added
   groundwater budget had one.
 - ``pyiwfm.io.budget.build_water_balance`` builds the model-wide flows
   between components that the viewer's Sankey diagram draws.
+- **Plots for the IWFM 2026 features** (``pyiwfm.visualization``):
+
+  - ``plot_transport_setup``: mesh, transport domains and solute/particle
+    sources, for checking input;
+  - ``plot_concentration_map``: one layer at one time, linear or log
+    scale;
+  - ``plot_concentration_timeseries``: the grid point nearest a location;
+  - ``plot_particle_paths``;
+  - ``plot_rootzone_parameter_map`` / ``rootzone_element_values``: element
+    maps of initial abstraction, root-depth scaling or curve number, as
+    the values IWFM actually uses;
+  - ``plot_budget_balance_check``: percent mass-balance error over time
+    from ``check_budget_balance``.
 - **IWFM fork 2026.0.1848.rev features** (P3), supported as normal
   features:
 

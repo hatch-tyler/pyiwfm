@@ -87,6 +87,27 @@ except ImportError:
     plot_one_to_one = None  # type: ignore
     plot_spatial_bias = None  # type: ignore
 
+try:
+    from pyiwfm.visualization.plot_budget import plot_budget_balance_check
+    from pyiwfm.visualization.plot_rootzone import (
+        plot_rootzone_parameter_map,
+        rootzone_element_values,
+    )
+    from pyiwfm.visualization.plot_transport import (
+        plot_concentration_map,
+        plot_concentration_timeseries,
+        plot_particle_paths,
+        plot_transport_setup,
+    )
+except ImportError:
+    plot_budget_balance_check = None  # type: ignore
+    plot_rootzone_parameter_map = None  # type: ignore
+    rootzone_element_values = None  # type: ignore
+    plot_concentration_map = None  # type: ignore
+    plot_concentration_timeseries = None  # type: ignore
+    plot_particle_paths = None  # type: ignore
+    plot_transport_setup = None  # type: ignore
+
 from pyiwfm.visualization.report import (
     HATCH_PATTERNS,
     PageMargins,
@@ -134,6 +155,15 @@ __all__ = [
     "plot_water_balance",
     "plot_zbudget",
     "plot_budget_timeseries",
+    "plot_budget_balance_check",
+    # Root zone (IWFM 2026: initial abstraction, root-depth scaling)
+    "plot_rootzone_parameter_map",
+    "rootzone_element_values",
+    # Transport (IWFM 2026.0.1848+)
+    "plot_concentration_map",
+    "plot_concentration_timeseries",
+    "plot_particle_paths",
+    "plot_transport_setup",
     # Calibration plotting
     "plot_one_to_one",
     "plot_spatial_bias",
