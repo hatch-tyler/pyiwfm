@@ -447,3 +447,51 @@ def test_read_tecplot_velocities(tmp_path: Path) -> None:
     assert titles == ["10/31/1990_24:00", "11/30/1990_24:00"]
     assert v.shape == (2, 1, 3, 3)
     np.testing.assert_array_equal(v[0, 0, 1], [4.0, 5.0, 6.0])  # VY of the 3 nodes
+
+
+@pytest.mark.parametrize("field", ["horizontal_ratio", "vertical_ratio"])
+def test_write_transport_rejects_zero_dispersivity_ratio(tmp_path: Path, field: str) -> None:
+    """IWFM closes the solute file on a zero ratio without flagging an error,
+    and the run stops later with "An unopened file is being accessed"."""
+    from pyiwfm.io.transport.config import (
+        DispersivityData,
+        SoluteTransportConfig,
+        TransportConfig,
+    )
+
+    disp = DispersivityData(option=1, layer_values=[10.0])
+    setattr(disp, field, 0.0)
+    cfg = TransportConfig(solute=SoluteTransportConfig(dispersivity=disp))
+    with pytest.raises(ValueError, match="must be non-zero"):
+        write_transport(cfg, tmp_path / "Transport", tmp_path)
+
+
+def test_write_model_warns_about_iwfm_parcel_layer_search(tmp_path: Path) -> None:
+    """IWFM never assigns a parcel to the bottom layer (Get_LP_Layer)."""
+    from pyiwfm.core.model import IWFMModel
+    from pyiwfm.io.model_writer import write_model
+    from pyiwfm.io.transport.config import (
+        DispersivityData,
+        LagrangianSoluteConfig,
+        SoluteSource,
+        SoluteTransportConfig,
+        TransportConfig,
+    )
+    from pyiwfm.sample_models import create_sample_mesh, create_sample_stratigraphy
+
+    mesh = create_sample_mesh(nx=3, ny=3, dx=100.0, dy=100.0, n_subregions=1)
+    src = SoluteSource(50.0, 50.0, 0.0, 1.0, 1.0, "12/31/1999_24:00", "01/31/2000_24:00")
+    transport = TransportConfig(
+        solute=SoluteTransportConfig(
+            dispersivity=DispersivityData(layer_values=[1.0, 1.0]),
+            lagrangian=LagrangianSoluteConfig(sources=[src]),
+        )
+    )
+    meta = {"start_date": "2000-01-01T00:00:00", "end_date": "2000-02-01T00:00:00"}
+    for n_layers, expected in ((1, "one-layer model"), (2, "bottom layer")):
+        strat = create_sample_stratigraphy(mesh, n_layers=n_layers, surface_base=100.0)
+        src.z = float(strat.bottom_elev[0, -1]) + 1.0  # inside the bottom layer
+        model = IWFMModel(name="t", mesh=mesh, stratigraphy=strat, metadata=dict(meta))
+        model.transport = transport
+        result = write_model(model, tmp_path / f"m{n_layers}")
+        assert any(expected in w for w in result.warnings), result.warnings

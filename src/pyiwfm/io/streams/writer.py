@@ -33,6 +33,120 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Data intervals IWFM accepts for time-stamped data, in minutes
+# (TimeSeriesUtilities.f90, f_cRecognizedIntervals; 1MON and 1YEAR apart)
+_IWFM_INTERVALS_MIN = (1, 2, 3, 4, 5, 10, 15, 20, 30, 60, 120, 180, 240, 360, 480, 720, 1440, 10080)
+_MONTH_MIN = (40320, 44640)  # 28-31 days, which IWFM takes as one month
+_YEAR_MIN = 525600
+
+
+def _simulation_step(length: Any, unit: str) -> Any:
+    """``relativedelta`` for a simulation time step such as (1, "HOUR")."""
+    import re
+
+    from dateutil.relativedelta import relativedelta
+
+    text = f"{length or ''}{unit}".strip().upper()
+    m = re.fullmatch(r"(\d*)\s*(MIN|HOUR|DAY|WEEK|MON|YEAR)", text)
+    if not m:
+        raise ValueError(f"unrecognized simulation time step {text!r}")
+    n = int(m.group(1) or 1)
+    if m.group(2) == "MON":
+        return relativedelta(months=n)
+    if m.group(2) == "YEAR":
+        return relativedelta(years=n)
+    unit = m.group(2)
+    if unit == "MIN":
+        return relativedelta(minutes=n)
+    if unit == "HOUR":
+        return relativedelta(hours=n)
+    if unit == "DAY":
+        return relativedelta(days=n)
+    return relativedelta(weeks=n)
+
+
+def _period_days(times: list[datetime]) -> NDArray[np.float64]:
+    """Length in days of the period ending at each record, as IWFM sees it.
+
+    IWFM takes the data interval from the first two records; it must be a
+    recognized interval, and 28-31 days counts as a month (then each
+    record covers its calendar month).
+    """
+    import numpy as np
+    from dateutil.relativedelta import relativedelta
+
+    if len(times) < 2:
+        raise ValueError("a time-stamped inflow needs at least two records (or use a constant)")
+    minutes = [(b - a).total_seconds() / 60.0 for a, b in zip(times, times[1:], strict=False)]
+    first = minutes[0]
+    if _MONTH_MIN[0] <= first <= _MONTH_MIN[1]:
+        if not all(_MONTH_MIN[0] <= m <= _MONTH_MIN[1] for m in minutes):
+            raise ValueError("inflow times are not evenly monthly")
+        return np.array(
+            [(t - (t - relativedelta(months=1))).total_seconds() / 86400 for t in times]
+        )
+    if first >= _YEAR_MIN:
+        if not all(m >= _YEAR_MIN - 1440 for m in minutes):
+            raise ValueError("inflow times are not evenly yearly")
+        return np.array([(t - (t - relativedelta(years=1))).total_seconds() / 86400 for t in times])
+    if first not in _IWFM_INTERVALS_MIN or any(m != first for m in minutes):
+        raise ValueError(
+            "inflow times must be evenly spaced at an interval IWFM recognizes "
+            "(1MIN ... 12HOUR, 1DAY, 1WEEK, 1MON, 1YEAR)"
+        )
+    return np.full(len(times), first / 1440.0)
+
+
+def inflow_records(
+    streams: AppStream, metadata: dict[str, Any]
+) -> tuple[list[datetime], NDArray[np.float64]]:
+    """Times and per-record volumes for the stream inflow file.
+
+    IWFM reads an inflow value as the volume for the data interval ending at
+    its time stamp (``AdjustRateTypeData``); a file with a single record has
+    no interval and its value is taken per simulation time step. Rates (per
+    day) are therefore multiplied by each record's period length. Constant
+    inflows follow the other inflows' times, or, if all are constant, one
+    record per simulation time step from the metadata's start to end date.
+
+    Returns
+    -------
+    times, volumes
+        ``volumes`` has shape (n_times, n_inflows), in ``streams.inflows``
+        order.
+    """
+    import numpy as np
+
+    inflows = streams.inflows
+    timed = [f for f in inflows if not f.is_constant]
+    if timed:
+        times = list(timed[0].times or [])
+        for f in timed[1:]:
+            if list(f.times or []) != times:
+                raise ValueError("all time-stamped stream inflows must share the same times")
+    else:
+        try:
+            start = datetime.fromisoformat(str(metadata["start_date"]))
+            end = datetime.fromisoformat(str(metadata["end_date"]))
+            step = _simulation_step(metadata["time_step_length"], metadata["time_step_unit"])
+        except KeyError as exc:
+            raise ValueError(
+                f"constant stream inflows need the model's {exc.args[0]} in metadata"
+            ) from None
+        times = []
+        t = start + step
+        while t <= end:
+            times.append(t)
+            t = t + step
+        if len(times) < 2:  # one record would be read per time step, any interval
+            times.append(times[-1] + step if times else start + step)
+    days = _period_days(times)
+    volumes = np.empty((len(times), len(inflows)))
+    for j, f in enumerate(inflows):
+        rates = np.asarray(f.rates, dtype=float)
+        volumes[:, j] = (rates[0] if f.is_constant else rates) * days
+    return times, volumes
+
 
 @dataclass
 class StreamWriterConfig(BaseComponentWriterConfig):
@@ -186,6 +300,9 @@ class StreamComponentWriter(TemplateWriter):
             if streams.bypasses:
                 results["bypass_specs"] = self.write_bypass_specs()
 
+            if streams.inflows:
+                results["inflow"] = self.write_inflows()
+
         logger.info(f"Wrote {len(results)} stream files")
         return results
 
@@ -223,9 +340,9 @@ class StreamComponentWriter(TemplateWriter):
             n_stream_nodes = 0
 
         # Determine which files to reference
-        has_inflows = (
-            streams is not None and hasattr(streams, "inflows") and streams.inflows
-        ) or bool(self.model.source_files.get("stream_inflow_ts"))
+        has_inflows = bool(streams is not None and getattr(streams, "inflows", None)) or bool(
+            self.model.source_files.get("stream_inflow_ts")
+        )
         has_diversions = streams is not None and streams.diversions
         has_bypasses = streams is not None and streams.bypasses
 
@@ -951,11 +1068,36 @@ C-------------------------------------------------------------------------------
         logger.info(f"Wrote bypass specs file: {output_path}")
         return output_path
 
+    def write_inflows(self) -> Path:
+        """Write the stream inflow file from ``streams.inflows``.
+
+        Rates (per day) become the volume per data interval that IWFM reads;
+        see :func:`inflow_records`.
+        """
+        from pyiwfm.io.timeseries.ascii import format_iwfm_timestamp
+
+        streams = self.model.streams
+        assert streams is not None
+        times, volumes = inflow_records(streams, dict(self.model.metadata or {}))
+        mapping = [
+            f"    {i:<6} {f.stream_node:<8}" + (f"  / {f.name}" if f.name else "")
+            for i, f in enumerate(streams.inflows, start=1)
+        ]
+        return self.write_stream_inflow_ts(
+            dates=[format_iwfm_timestamp(t) for t in times],
+            data=volumes,
+            column_mapping=mapping,
+            ncol=len(streams.inflows),
+            data_fmt="%18.10g",
+        )
+
     def write_stream_inflow_ts(
         self,
         dates: list[str] | None = None,
         data: NDArray[np.float64] | None = None,
         column_mapping: list[str] | None = None,
+        ncol: int | None = None,
+        data_fmt: str = "%14.6f",
     ) -> Path:
         """
         Write the stream inflow time series data file.
@@ -980,14 +1122,16 @@ C-------------------------------------------------------------------------------
         )
 
         streams = self.model.streams
-        n_cols = len(streams.nodes) if streams and streams.nodes else 0
+        if ncol is None:
+            ncol = len(streams.nodes) if streams and streams.nodes else 0
 
         ts_config = make_stream_inflow_ts_config(
-            ncol=n_cols,
+            ncol=ncol,
             dates=dates,
             data=data,
             column_mapping=column_mapping or [],
-            column_header="ID    IRST (Stream node ID, Reach ID)",
+            column_header="ID    IRST (Inflow ID, stream node receiving it)",
+            data_fmt=data_fmt,
         )
 
         output_path = self.config.stream_dir / self.config.inflow_file

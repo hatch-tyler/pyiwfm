@@ -104,6 +104,42 @@ def hunt_depletion(
     return math.erfc(y) - math.exp(-y * y) * erfcx(x + y)
 
 
+def ogata_banks(x: ArrayLike, t: float, velocity: float, dispersion: float) -> NDArray[np.float64]:
+    """Ogata & Banks (1961): C/C0 in 1-D flow with C = C0 held at x = 0.
+
+    ``C/C0 = 1/2 [erfc((x - vt) / (2 sqrt(Dt))) + exp(vx/D) erfc((x + vt) / (2 sqrt(Dt)))]``
+
+    The second term is written as ``exp(-a^2) erfcx(b)`` (``a`` and ``b``
+    the two erfc arguments), which cannot overflow.
+    """
+    out = []
+    root = 2.0 * math.sqrt(dispersion * t)
+    for xi in np.atleast_1d(np.asarray(x, dtype=float)):
+        a = (xi - velocity * t) / root
+        b = (xi + velocity * t) / root
+        # exp(vx/D) erfc(b) = exp(b^2 - a^2) erfc(b) since b^2 - a^2 = vx/D
+        out.append(0.5 * (math.erfc(a) + math.exp(-a * a) * erfcx(b)))
+    return np.array(out)
+
+
+def injection_1d(x: ArrayLike, t: float, velocity: float, dispersion: float) -> NDArray[np.float64]:
+    """C/C0 downstream (x > 0) of a continuous mass injection at x = 0 in
+    an infinite 1-D domain; C0 = mass rate / water flux.
+
+    ``C/C0 = 1/2 [erfc((x - vt) / (2 sqrt(Dt))) - exp(vx/D) erfc((x + vt) / (2 sqrt(Dt)))]``
+
+    Ogata–Banks with the sign of the second term flipped: the two differ
+    only within a few dispersivities of the source.
+    """
+    out = []
+    root = 2.0 * math.sqrt(dispersion * t)
+    for xi in np.atleast_1d(np.asarray(x, dtype=float)):
+        a = (xi - velocity * t) / root
+        b = (xi + velocity * t) / root
+        out.append(0.5 * (math.erfc(a) - math.exp(-a * a) * erfcx(b)))
+    return np.array(out)
+
+
 def hantush_well_function(u: float, beta: float, n: int = 20_001) -> float:
     """Hantush–Jacob leaky well function W(u, beta), beta = r / B.
 

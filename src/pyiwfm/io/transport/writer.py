@@ -203,6 +203,18 @@ def write_transport(
     if cfg.solute is not None:
         s = cfg.solute
         disp = s.dispersivity or DispersivityData()
+        for name, ratio in (
+            ("HTRLNGDSPR (horizontal_ratio)", disp.horizontal_ratio),
+            ("VTRLNGDSPR (vertical_ratio)", disp.vertical_ratio),
+        ):
+            # IWFM closes the solute file on a zero ratio without flagging
+            # an error; the run then stops with "An unopened file is being
+            # accessed" (TransportDataReader::ReadAquiferDispersivity)
+            if ratio == 0:
+                raise ValueError(
+                    f"transport dispersivity {name} must be non-zero; IWFM cannot run "
+                    "with 0 (use a small value instead)"
+                )
         with open(out["dispersivity"], "w", encoding="utf-8") as f:
             _header(f, "SOLUTE TRANSPORT DISPERSIVITY")
             _write_property_table(f, disp, "LNGDISP", "DISPSTYOPT", "FLNDISP")

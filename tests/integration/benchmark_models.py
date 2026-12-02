@@ -278,7 +278,7 @@ class StreamDepletionCase(TheisCase):
     bed_thickness: float = 2.0  # ft
     wetted_perimeter: float = 20.0  # ft
     stage_depth: float = 10.0  # ft
-    inflow: float = 1.0e9  # cu.ft/day at the upstream end
+    inflow: float = 1.0e9  # cu.ft/day into the upstream end
     observation_radii: tuple[float, ...] = (100.0, 200.0, 300.0, 400.0)
 
     @property
@@ -288,20 +288,19 @@ class StreamDepletionCase(TheisCase):
 
 
 def build_stream_depletion_model(
-    case: StreamDepletionCase, inflow_file: Path
+    case: StreamDepletionCase,
 ) -> tuple[IWFMModel, NDArray[np.float64]]:
     """The Hunt (1999) stream-depletion problem as an IWFM model.
 
-    *inflow_file* is where the stream inflow time series is written; the
-    model's ``source_files`` point at it, so :func:`write_model` copies it.
     Returns the model and the x coordinates of the nodes on ``y = 0, x >= 0``.
     """
-    from pyiwfm.components.stream import AppStream, StreamRating, StrmNode, StrmReach
-    from pyiwfm.io.timeseries.writer import (
-        IWFMTimeSeriesDataWriter,
-        make_stream_inflow_ts_config,
+    from pyiwfm.components.stream import (
+        AppStream,
+        StreamInflow,
+        StreamRating,
+        StrmNode,
+        StrmReach,
     )
-    from pyiwfm.templates.engine import TemplateEngine
 
     axis = graded_axis(case.first_spacing, case.growth, case.extent)
     mesh = quad_mesh(axis, axis)
@@ -385,19 +384,7 @@ def build_stream_depletion_model(
         )
     )
 
-    inflow_file.parent.mkdir(parents=True, exist_ok=True)
-    # IWFM reads inflow rates per simulation time step (here per hour); the
-    # rating table has its own time unit (1DAY, below)
-    ts = make_stream_inflow_ts_config(
-        ncol=1,
-        nfq=1,
-        dates=["09/30/2100_24:00"],  # one record: constant through the run
-        data=np.array([[case.inflow / 24.0]]),
-        column_mapping=[f"     1      {ids[0]}"],
-        column_header="ID    IRST (Stream node ID, Reach ID)",
-        data_fmt="%16.1f",
-    )
-    IWFMTimeSeriesDataWriter(TemplateEngine()).write(ts, inflow_file)
+    streams.add_inflow(StreamInflow(stream_node=ids[0], rates=case.inflow, name="upstream"))
 
     model = IWFMModel(
         name="StreamDepletion",
@@ -414,8 +401,236 @@ def build_stream_depletion_model(
             "stream_rating_factors": [1.0, 1.0, "1DAY"],
         },
     )
-    model.source_files["stream_inflow_ts"] = inflow_file
     return model, axis[centre:]
+
+
+@dataclass
+class TransportCase:
+    """1-D advection-dispersion: a continuous solute source in uniform flow.
+
+    A strip ``length`` x ``width`` of square elements carries a uniform
+    pore velocity ``v = K i / n`` (fixed heads at both ends, initial heads
+    already at steady state). Sources across the strip at ``source_x``
+    release ``conc * flow_rate / 1000`` of mass per day each (IWFM's
+    Lagrangian source); the transport grid is one cell per element, and the
+    concentrations averaged over its rows are 1-D.
+    """
+
+    kh: float = 100.0  # ft/day
+    porosity: float = 0.3
+    gradient: float = 0.003  # -> v = 1 ft/day
+    thickness: float = 100.0  # ft
+    dispersivity: float = 10.0  # ft, longitudinal
+    transverse_ratio: float = 0.1  # horizontal transverse / longitudinal
+    vertical_ratio: float = 0.01  # IWFM cannot run with 0 (see write_transport)
+    length: float = 2000.0  # ft
+    width: float = 100.0  # ft
+    mesh_cell: float = 50.0  # ft, element size
+    cell: float = 10.0  # ft, transport-grid size (DX = DY)
+    source_x: float = 200.0  # ft
+    source_conc: float = 100.0
+    source_flow: float = 300.0  # cu.ft/day per source (mass only; no water is added)
+    conc_factor: float = 1000.0  # FACTCONC
+    n_parcels: int = 200_000
+    days: int = 400
+    output_every: int = 100  # days (NTSKIP)
+    start: datetime = datetime(2000, 1, 1)
+
+    @property
+    def velocity(self) -> float:
+        return self.kh * self.gradient / self.porosity
+
+    @property
+    def dispersion(self) -> float:
+        return self.dispersivity * self.velocity
+
+    @property
+    def n_sources(self) -> int:
+        return round(self.width / self.cell)
+
+    @property
+    def plateau(self) -> float:
+        """Concentration behind the front: mass rate / water flux, in output units."""
+        mass_per_day = self.n_sources * self.source_conc * self.source_flow / 1000.0
+        water_per_day = self.porosity * self.velocity * self.width * self.thickness
+        return self.conc_factor * mass_per_day / water_per_day
+
+
+def build_transport_model(case: TransportCase, model_dir: Path) -> IWFMModel:
+    """The 1-D transport problem as an IWFM model with coupled solute transport.
+
+    *model_dir* is where the model will be written (the concentration
+    output file is named relative to it).
+    """
+    from pyiwfm.io.timeseries.ascii import format_iwfm_timestamp
+    from pyiwfm.io.transport.config import (
+        COUPLED,
+        LAGRANGIAN,
+        AquiferPropertyData,
+        CommonDataConfig,
+        DispersivityData,
+        LagrangianSoluteConfig,
+        Point3D,
+        SoluteSource,
+        SoluteTransportConfig,
+        TransportConfig,
+    )
+
+    # The mesh extends one element beyond the transport domain on every
+    # side. IWFM looks up a parcel's element before reflecting it at the
+    # transport-domain edge; a parcel dispersed past the edge of the *mesh*
+    # is in no element, and that error ends the step for every parcel after
+    # it in the list (they are neither moved nor counted). It also makes
+    # every node in the transport domain an interior node: IWFM's nodal
+    # velocity is twice the Darcy flux at interior nodes of a regular quad
+    # mesh but equal to it at boundary nodes (Class_GWZBudget ComputeVelocity).
+    m = case.mesh_cell
+    xs = np.arange(-m, case.length + m + m / 2, m)
+    ys = np.arange(-m, case.width + m + m / 2, m)
+    mesh = quad_mesh(xs, ys)
+    n = mesh.n_nodes
+    # Two identical layers; the solute stays in layer 1. IWFM's parcel layer
+    # search (Get_LP_Layer) never returns the bottom layer: in a one-layer
+    # model every parcel is "outside the transport domain" (the error is
+    # dropped, so each step keeps one parcel), and with more layers parcels
+    # in the bottom layer are counted in the layer above.
+    top, bottom = 1000.0, 1000.0 - case.thickness
+    strat = Stratigraphy(
+        n_layers=2,
+        n_nodes=n,
+        gs_elev=np.full(n, top + 50.0),
+        top_elev=np.tile([top, bottom], (n, 1)),
+        bottom_elev=np.tile([bottom, bottom - case.thickness], (n, 1)),
+        active_node=np.ones((n, 2), dtype=bool),
+    )
+    gw = AppGW(n_nodes=n, n_layers=2, n_elements=mesh.n_elements)
+    ones = np.ones((n, 2))
+    gw.aquifer_params = AquiferParameters(
+        n_nodes=n,
+        n_layers=2,
+        kh=ones * case.kh,
+        kv=ones * case.kh,
+        specific_storage=ones * 1e-6,
+        specific_yield=ones * 0.1,
+        aquitard_kv=ones * case.kh,
+    )
+    # Confined, and already at the steady linear profile
+    h_right = top + 20.0
+    node_x = np.array([mesh.nodes[i].x for i in range(1, n + 1)])
+    heads = h_right + case.gradient * (case.length - node_x)
+    gw.heads = np.column_stack([heads, heads])
+    nx = len(xs)
+    left = [j * nx + 1 for j in range(len(ys))]
+    right = [j * nx + nx for j in range(len(ys))]
+    gw.boundary_conditions = [
+        BoundaryCondition(
+            id=layer,
+            bc_type="specified_head",
+            nodes=left + right,
+            values=[float(heads[i - 1]) for i in left + right],
+            layer=layer,
+        )
+        for layer in (1, 2)
+    ]
+
+    begin = format_iwfm_timestamp(case.start)
+    end = format_iwfm_timestamp(case.start + timedelta(days=case.days))
+    z_mid = 0.5 * (top + bottom)
+    sources = [
+        SoluteSource(
+            x=case.source_x,
+            y=(k + 0.5) * case.cell,
+            z=z_mid,
+            concentration=case.source_conc,
+            flow_rate=case.source_flow,
+            start=begin,
+            end=end,
+        )
+        for k in range(case.n_sources)
+    ]
+    transport = TransportConfig(
+        common=CommonDataConfig(
+            coupling_option=COUPLED,
+            porosity=AquiferPropertyData(option=1, layer_values=[case.porosity] * 2),
+        ),
+        solute=SoluteTransportConfig(
+            solution_type=LAGRANGIAN,
+            dispersivity=DispersivityData(
+                option=1,
+                layer_values=[case.dispersivity] * 2,
+                horizontal_ratio=case.transverse_ratio,
+                vertical_ratio=case.vertical_ratio,
+            ),
+            initial_concentration=AquiferPropertyData(option=1, layer_values=[0.0, 0.0]),
+            lagrangian=LagrangianSoluteConfig(
+                output_skip=case.output_every,
+                begin_date=begin,
+                end_date=end,
+                dx=case.cell,  # DX = DY: IWFM swaps them when counting cells
+                dy=case.cell,
+                lower_left=Point3D(0.0, 0.0, bottom - case.thickness),
+                upper_right=Point3D(case.length, case.width, top),
+                n_parcels=case.n_parcels,
+                concentration_factor=case.conc_factor,
+                sources=sources,
+                output_file=model_dir / "Results" / "SoluteConc.out",
+            ),
+        ),
+    )
+
+    model = IWFMModel(
+        name="Transport1D",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata={
+            "start_date": case.start.isoformat(),
+            "end_date": (case.start + timedelta(days=case.days)).isoformat(),
+            "time_step_length": 1,
+            "time_step_unit": "DAY",
+            "convergence_tolerance": 1e-6,
+        },
+    )
+    model.transport = transport
+    return model
+
+
+def read_element_velocities(
+    model_dir: Path,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Element centroids and layer-1 velocities at the first time step from
+    IWFM's GW cell velocity output (``Results/GWVelocities.out``).
+
+    Returns ``(centroids (n, 2), vx (n,), vy (n,))``, velocities as IWFM
+    writes them (Darcy flux, before division by porosity).
+    """
+    lines = (model_dir / "Results" / "GWVelocities.out").read_text().splitlines()
+    cents: dict[int, tuple[float, float]] = {}
+    vel: dict[int, tuple[float, float]] = {}
+    in_data = False
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("*"):
+            if in_data:
+                break
+            continue
+        parts = line.split()
+        if "/" in parts[0]:  # first row of the first time step
+            if in_data:
+                break
+            in_data = True
+            parts = parts[1:]
+        if in_data:
+            if len(parts) < 4:
+                break
+            vel[int(parts[0])] = (float(parts[1]), float(parts[2]))
+        elif len(parts) == 3:
+            cents[int(parts[0])] = (float(parts[1]), float(parts[2]))
+    ids = sorted(vel)
+    return (
+        np.array([cents[i] for i in ids]),
+        np.array([vel[i][0] for i in ids]),
+        np.array([vel[i][1] for i in ids]),
+    )
 
 
 _BENCHMARK_GW_OUTPUTS = {

@@ -8,10 +8,12 @@ Tests cover:
 - File generation with various model configurations
 """
 
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pyiwfm.components.stream import StreamInflow
 from pyiwfm.io.streams.writer import (
     StreamComponentWriter,
     StreamWriterConfig,
@@ -170,7 +172,11 @@ def mock_model_with_streams(mock_stream_node, mock_diversion, mock_bypass):
     streams.nodes = {1: mock_stream_node, 2: node2}
     streams.diversions = {1: mock_diversion}
     streams.bypasses = {1: mock_bypass}
-    streams.inflows = [MagicMock()]
+    streams.inflows = [
+        StreamInflow(
+            stream_node=1, rates=[1.0, 2.0], times=[datetime(2000, 1, 2), datetime(2000, 1, 3)]
+        )
+    ]
 
     model.streams = streams
     return model
@@ -627,6 +633,7 @@ class TestStreamWriterEdgeCases:
         streams.nodes = {1: node}
         streams.diversions = {}
         streams.bypasses = {}
+        streams.inflows = []
         model.streams = streams
 
         writer = StreamComponentWriter(model, stream_config)
@@ -659,6 +666,7 @@ class TestStreamWriterEdgeCases:
         streams.nodes = nodes
         streams.diversions = {}
         streams.bypasses = {}
+        streams.inflows = []
         model.streams = streams
 
         writer = StreamComponentWriter(model, stream_config)
@@ -727,6 +735,7 @@ class TestStreamWriterEdgeCases:
 
         streams.diversions = diversions
         streams.bypasses = {}
+        streams.inflows = []
         streams.diversion_has_spills = False
         streams.diversion_element_groups = []
         streams.diversion_recharge_zones = []
@@ -789,6 +798,8 @@ class TestStreamWriterEdgeCases:
             bypasses[i + 1] = bypass
 
         streams.bypasses = bypasses
+
+        streams.inflows = []
         model.streams = streams
 
         writer = StreamComponentWriter(model, stream_config)
@@ -832,6 +843,7 @@ class TestStreamWriterEdgeCases:
         streams.nodes = {}
         streams.diversions = {}
         streams.bypasses = {}
+        streams.inflows = []
         streams.reaches = {}
         streams.budget_node_ids = []
         # inflows not in spec, so accessing it will raise AttributeError (handled by writer)
@@ -866,6 +878,7 @@ class TestStreamWriterEdgeCases:
         streams.nodes = nodes
         streams.diversions = {}
         streams.bypasses = {}
+        streams.inflows = []
         model.streams = streams
 
         writer = StreamComponentWriter(model, stream_config)

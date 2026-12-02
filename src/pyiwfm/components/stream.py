@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import numpy as np
@@ -142,6 +143,44 @@ class CrossSectionData:
     s: float = 0.0
     n: float = 0.04
     max_flow_depth: float = 10.0
+
+
+@dataclass
+class StreamInflow:
+    """An inflow into the stream network at one stream node.
+
+    Rates are volumes per **day** in the model's volume unit (e.g. cu.ft
+    per day), whatever the simulation time step; the writer converts them
+    to the volume per data interval that IWFM reads.
+
+    Attributes:
+        stream_node: Stream node receiving the inflow.
+        rates: One rate per period, or a single rate held for the whole run.
+        times: End of each period, regularly spaced at an interval IWFM
+            recognizes (1MIN ... 12HOUR, 1DAY, 1WEEK, 1MON, 1YEAR). ``None``
+            for a constant rate.
+        name: Optional label, written as a comment.
+    """
+
+    stream_node: int
+    rates: NDArray[np.float64] | float
+    times: list[datetime] | None = None
+    name: str = ""
+
+    def __post_init__(self) -> None:
+        self.rates = np.atleast_1d(np.asarray(self.rates, dtype=float))
+        if self.times is None:
+            if self.rates.size != 1:
+                raise ValueError("an inflow without times must have a single (constant) rate")
+        elif len(self.times) != self.rates.size:
+            raise ValueError(
+                f"inflow at stream node {self.stream_node}: {self.rates.size} rates "
+                f"for {len(self.times)} times"
+            )
+
+    @property
+    def is_constant(self) -> bool:
+        return self.times is None
 
 
 @dataclass
@@ -425,6 +464,8 @@ class AppStream(BaseComponent):
     reaches: dict[int, StrmReach] = field(default_factory=dict)
     diversions: dict[int, Diversion] = field(default_factory=dict)
     bypasses: dict[int, Bypass] = field(default_factory=dict)
+    # Inflows (written to the stream inflow file; rates per day)
+    inflows: list[StreamInflow] = field(default_factory=list)
 
     # Stream bed parameter metadata
     conductivity_factor: float = 1.0
@@ -503,6 +544,10 @@ class AppStream(BaseComponent):
     def add_bypass(self, bypass: Bypass) -> None:
         """Add a bypass to the network."""
         self.bypasses[bypass.id] = bypass
+
+    def add_inflow(self, inflow: StreamInflow) -> None:
+        """Add an inflow (rates in volume per day) at a stream node."""
+        self.inflows.append(inflow)
 
     def get_node(self, node_id: int) -> StrmNode:
         """Get a stream node by ID."""

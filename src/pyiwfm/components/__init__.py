@@ -43,6 +43,7 @@ from pyiwfm.components.stream import (
     AppStream,
     Bypass,
     Diversion,
+    StreamInflow,
     StreamRating,
     StrmNode,
     StrmReach,
@@ -55,6 +56,7 @@ from pyiwfm.components.unsaturated_zone import (
 
 __all__ = [
     # Stream
+    "StreamInflow",
     "StreamRating",
     "StrmNode",
     "StrmReach",

@@ -12,6 +12,17 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 Added
 ~~~~~
 
+- **Stream inflows from Python** (``StreamInflow``, ``AppStream.inflows``,
+  ``AppStream.add_inflow``). A model built in Python had no way to give a
+  stream an inflow: the Stream main file only named an inflow file copied
+  from a source model. Inflows are now set as rates per day, constant or
+  as a series, and ``write_model`` writes the inflow file. IWFM reads each
+  value as the volume for the data interval ending at its time stamp
+  (or, with a single record, per simulation time step), so the writer
+  scales each record by its period, calendar months included, and writes
+  constant inflows as one record per simulation time step. Series must be
+  evenly spaced at an interval IWFM recognizes; anything else is rejected.
+  Inflows set on the model take precedence over a source inflow file.
 - **IWFM 2026.0.1848 Simulation main file support** (P0 of the IWFM 2026
   work). The file-name block is now counted the way IWFM counts it, so 11,
   12 or 13 lines are accepted. Slot 13 is the transport component main
@@ -378,7 +389,32 @@ Changed
   a stream with streambed conductance 10 ft/day (stream v4.0); the
   depletion in the GW budget is within 0.005 of Hunt's solution from
   6 h to 5 days, and the stream reach budget shows the same exchange
-  (about 20 s).
+  (about 20 s). Fourth: 1-D advection-dispersion with IWFM's Lagrangian
+  solute transport (about 30 s). All released mass is on the
+  concentration grid, and the profiles match the continuous-injection
+  solution (Ogata–Banks with its second term's sign flipped, the exact
+  counterpart of IWFM's mass-rate sources) within ~1.5 % rms *for the
+  velocity IWFM computes*. That velocity is wrong, which a strict xfail
+  records (see the IWFM issues below).
+- **IWFM 2026.0.1848 issues found by the transport benchmark** (in IWFM,
+  not pyiwfm; recorded in tests and in write-time warnings):
+
+  - Nodal groundwater velocities are twice the Darcy flux at interior
+    nodes of a regular quad mesh and equal to it at boundary nodes
+    (``ComputeVelocity`` in ``Class_GWZBudget.f90`` adds the full flux of
+    the faces on both sides of a node). Solute transport, particle
+    tracking and the velocity outputs use them.
+  - The parcel layer search (``Get_LP_Layer``) never returns the bottom
+    layer: in a one-layer model every parcel is "outside the transport
+    domain" and, because the error is dropped, each step keeps one parcel;
+    parcels in the bottom layer of a deeper model are counted in the
+    layer above. ``write_model`` now warns about both cases.
+  - A parcel dispersed past the edge of the mesh is looked up before it is
+    reflected; the failed lookup ends the step for every later parcel
+    (neither moved nor counted), silently losing most of the mass.
+  - A zero dispersivity ratio closes the solute file without an error,
+    and the run stops with "An unopened file is being accessed".
+    ``write_transport`` now refuses to write one.
 - **Executable downloads default to official IWFM 2026.0.1848.**
 
   - ``IWFMExecutableManager`` (and ``pyiwfm run --download-executables``)

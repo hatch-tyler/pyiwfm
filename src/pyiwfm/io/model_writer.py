@@ -131,6 +131,8 @@ class TimeSeriesCopier:
             source_path = self.model.source_files.get(source_key)
             if source_path is None:
                 continue
+            if source_key == "stream_inflow_ts" and self._stream_inflows_from_data():
+                continue  # written by the stream writer from streams.inflows
 
             source_path = Path(source_path)
             if not source_path.exists():
@@ -152,6 +154,10 @@ class TimeSeriesCopier:
                 warnings.append(f"Failed to copy {source_key}: {e}")
 
         return files, warnings
+
+    def _stream_inflows_from_data(self) -> bool:
+        streams = getattr(self.model, "streams", None)
+        return bool(streams is not None and getattr(streams, "inflows", None))
 
     def _copy_or_convert(
         self,
@@ -920,7 +926,37 @@ class CompleteModelWriter:
         if result is not None:
             for role, path in files.items():
                 result.files[f"transport_{role}"] = path
+            result.warnings.extend(self._transport_layer_warnings())
         return windows_relpath(files["main"], working_dir)
+
+    def _transport_layer_warnings(self) -> list[str]:
+        """IWFM's parcel layer search (``Get_LP_Layer``) never returns the
+        bottom layer: in a one-layer model every released parcel is "outside
+        the transport domain" (the error is dropped and each step keeps one
+        parcel), and parcels in the bottom layer of a deeper model are counted
+        in the layer above."""
+        import numpy as np
+
+        transport = self.model.transport
+        strat = self.model.stratigraphy
+        if transport is None or transport.solute is None or strat is None:
+            return []
+        if strat.n_layers == 1:
+            return [
+                "Solute transport in a one-layer model: IWFM 2026.0.1848 assigns every "
+                "parcel to layer 0 and keeps one parcel per time step. Add a layer below."
+            ]
+        lag = transport.solute.lagrangian
+        if lag is None or not lag.sources:
+            return []
+        bottom_top = float(np.max(strat.top_elev[:, -1]))
+        low = [s for s in lag.sources if s.z < bottom_top]
+        if not low:
+            return []
+        return [
+            f"{len(low)} solute source(s) lie in the bottom layer, where IWFM 2026.0.1848 "
+            "counts parcels in the layer above."
+        ]
 
     def _component_expected(self, key: str) -> bool:
         """Whether the model has data that should have produced file *key*."""

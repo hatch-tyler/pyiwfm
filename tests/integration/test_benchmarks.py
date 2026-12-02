@@ -10,6 +10,8 @@ solution checks all three, and IWFM itself.
   aquitard fed by a source bed at constant head.
 * Hunt (1999): stream depletion by a well near a stream connected to the
   aquifer through a streambed of finite conductance.
+* Ogata & Banks (1961) / continuous injection: 1-D advection-dispersion of a
+  solute with IWFM's Lagrangian transport.
 """
 
 from __future__ import annotations
@@ -25,14 +27,24 @@ from pyiwfm.io.budget.reader import BudgetReader
 from pyiwfm.io.hydrograph_reader import IWFMHydrographReader
 from pyiwfm.io.model_writer import write_model
 from pyiwfm.io.timeseries.lazy import LazyNodalLoader, TimeSeriesCache
-from tests.integration.analytical import hantush_drawdown, hunt_depletion, theis_drawdown
+from pyiwfm.io.transport.results import read_concentrations
+from tests.integration.analytical import (
+    hantush_drawdown,
+    hunt_depletion,
+    injection_1d,
+    ogata_banks,
+    theis_drawdown,
+)
 from tests.integration.benchmark_models import (
     HantushCase,
     StreamDepletionCase,
     TheisCase,
+    TransportCase,
     build_hantush_model,
     build_stream_depletion_model,
     build_theis_model,
+    build_transport_model,
+    read_element_velocities,
     read_vertical_flow,
     run_model,
     set_benchmark_gw_outputs,
@@ -194,9 +206,8 @@ DEPLETION_CHECK_HOURS = (6, 24, 48, 120)
 @pytest.fixture(scope="module")
 def depletion_run(tmp_path_factory, iwfm_executables):  # noqa: ANN001, ANN201
     case = StreamDepletionCase()
-    root = tmp_path_factory.mktemp("depletion")
-    model, ray = build_stream_depletion_model(case, root / "inputs" / "StreamInflow.dat")
-    model_dir = root / "StreamDepletion"
+    model, ray = build_stream_depletion_model(case)
+    model_dir = tmp_path_factory.mktemp("depletion") / "StreamDepletion"
     result = write_model(model, model_dir, stream_version="4.0")
     assert not result.errors, result.errors
     set_benchmark_gw_outputs(model_dir)
@@ -251,3 +262,100 @@ def test_stream_budget_matches_gw_budget(depletion_run) -> None:  # noqa: ANN001
         -gw["GAIN_FROM_STRM"].to_numpy(), rel=1e-5, abs=1e-3
     )
     assert np.max(np.abs(strm["DISCREPANCY"])) < 1e-3
+
+
+# 1-D transport (IWFM's Lagrangian random walk). Parcel noise in 10 ft cells
+# is ~1-2% rms of C0 (max ~7% over the profile).
+TRANSPORT_RMS_TOL = 0.035
+TRANSPORT_MAX_TOL = 0.12
+
+
+@pytest.fixture(scope="module")
+def transport_run(tmp_path_factory, iwfm_executables):  # noqa: ANN001, ANN201
+    case = TransportCase()
+    model_dir = tmp_path_factory.mktemp("transport") / "Transport1D"
+    model = build_transport_model(case, model_dir)
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    run_model(model_dir, iwfm_executables)
+    conc = read_concentrations(model_dir / "Results" / "SoluteConc.out")
+    return case, model_dir, conc
+
+
+def _profile(case: TransportCase, conc, ti: int):  # noqa: ANN001, ANN202
+    """Row-averaged layer-1 concentration and cell-centre distance from the source."""
+    xc = np.sort(np.unique(conc.x)) - case.cell / 2 - case.source_x
+    return xc, np.nanmean(conc.grid(ti)[0], axis=0)
+
+
+def _iwfm_pore_velocity(case: TransportCase, model_dir: Path) -> float:
+    """IWFM's velocity in the transport domain (uniform), divided by porosity."""
+    cents, vx, vy = read_element_velocities(model_dir)
+    inside = (
+        (cents[:, 0] > 0)
+        & (cents[:, 0] < case.length)
+        & (cents[:, 1] > 0)
+        & (cents[:, 1] < case.width)
+    )
+    assert np.ptp(vx[inside]) < 1e-6 * vx[inside].mean() and np.max(np.abs(vy[inside])) < 1e-9
+    return float(vx[inside].mean()) / case.porosity
+
+
+def test_transport_mass_conserved(transport_run) -> None:  # noqa: ANN001
+    """The mass on the concentration grid is the mass the sources released.
+
+    Checks the units pyiwfm writes (FACTCONC, source CONC and Q) against
+    IWFM's (mass = CONC / 1000 * Q per day) and that no parcel is lost.
+    """
+    case, _model_dir, conc = transport_run
+    assert len(conc.times) == case.days // case.output_every
+    for ti in range(len(conc.times)):
+        t = (ti + 1) * case.output_every
+        grid = conc.grid(ti)
+        mass = np.nansum(grid) * case.cell**2 * case.thickness * case.porosity / case.conc_factor
+        released = case.n_sources * case.source_conc * case.source_flow / 1000.0 * t
+        assert mass == pytest.approx(released, rel=1e-3), conc.times[ti]
+        assert np.nansum(grid[1]) == 0.0  # nothing reaches layer 2
+
+
+def test_transport_matches_advection_dispersion(transport_run) -> None:  # noqa: ANN001
+    """Concentrations follow the 1-D advection-dispersion solution for the
+    velocity IWFM computes (see the xfail below for that velocity).
+
+    IWFM's sources release mass at a fixed rate, so the matching solution is
+    continuous injection, i.e. Ogata-Banks with the sign of its second term
+    flipped. Ogata-Banks itself (concentration held at the source) puts more
+    mass in near the front, by ~1/sqrt(vt/alpha) (~0.07 C0 here): IWFM
+    must match injection and be clearly further from Ogata-Banks.
+    """
+    case, model_dir, conc = transport_run
+    v = _iwfm_pore_velocity(case, model_dir)
+    d = case.dispersivity * v
+    c0 = case.plateau * case.velocity / v  # mass rate / water flux at IWFM's velocity
+    failures = []
+    for ti in range(1, len(conc.times)):
+        t = (ti + 1) * case.output_every
+        xc, prof = _profile(case, conc, ti)
+        ok = xc > 5 * case.dispersivity  # beyond the source cells
+        err = prof[ok] / c0 - injection_1d(xc[ok], t, v, d)
+        rms, worst = float(np.sqrt(np.mean(err**2))), float(np.max(np.abs(err)))
+        if rms > TRANSPORT_RMS_TOL or worst > TRANSPORT_MAX_TOL:
+            failures.append(f"t={t} d: rms {rms:.3f}, max {worst:.3f}")
+        err_ob = prof[ok] / c0 - ogata_banks(xc[ok], t, v, d)
+        assert float(np.sqrt(np.mean(err_ob**2))) > 1.5 * rms, f"t={t} d: not distinguished"
+    assert not failures, "off the advection-dispersion solution:\n" + "\n".join(failures)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "IWFM 2026.0.1848 bug: nodal GW velocities (ComputeVelocity in "
+        "Class_GWZBudget.f90) are twice the Darcy flux at interior nodes of a "
+        "regular quad mesh (both faces on either side of a node add the full "
+        "flux), and equal to it at boundary nodes; transport and the velocity "
+        "outputs use them"
+    ),
+)
+def test_transport_velocity_is_darcy_flux(transport_run) -> None:  # noqa: ANN001
+    case, model_dir, _conc = transport_run
+    assert _iwfm_pore_velocity(case, model_dir) == pytest.approx(case.velocity, rel=0.01)

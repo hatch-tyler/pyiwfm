@@ -13,12 +13,14 @@ Targets uncovered branches and edge cases including:
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pyiwfm.components.stream import StreamInflow
 from pyiwfm.io.streams.writer import (
     StreamComponentWriter,
     StreamWriterConfig,
@@ -141,7 +143,11 @@ def model_with_full_streams():
     )
     streams.bypasses = {1: bp}
 
-    streams.inflows = [MagicMock()]
+    streams.inflows = [
+        StreamInflow(
+            stream_node=1, rates=[1.0, 2.0], times=[datetime(2000, 1, 2), datetime(2000, 1, 3)]
+        )
+    ]
     model.streams = streams
     model.source_files = {}
     return model
@@ -410,6 +416,7 @@ class TestStreamWriteBypassSpecs:
         )
         streams = MagicMock()
         streams.bypasses = {1: bp}
+        streams.inflows = []
         model.streams = streams
 
         config = StreamWriterConfig(output_dir=tmp_path)
@@ -678,6 +685,7 @@ class TestStreamWriteBypassSpecsDetailed:
         )
         streams = MagicMock()
         streams.bypasses = {1: bp}
+        streams.inflows = []
         model.streams = streams
 
         config = StreamWriterConfig(output_dir=tmp_path)
@@ -715,6 +723,7 @@ class TestStreamWriteBypassSpecsDetailed:
         )
         streams = MagicMock()
         streams.bypasses = {1: bp}
+        streams.inflows = []
         model.streams = streams
 
         config = StreamWriterConfig(output_dir=tmp_path)
