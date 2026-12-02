@@ -153,6 +153,7 @@ def model_with_full_gw():
 
     # Aquifer parameters
     params = MagicMock()
+    params.aquitard_kv = None  # unset, as in AquiferParameters
     params.kh = np.ones((4, 1)) * 10.0
     params.kv = np.ones((4, 1)) * 1.0
     params.specific_storage = np.ones((4, 1)) * 1e-5

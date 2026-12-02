@@ -45,9 +45,9 @@ class UnsatZoneWriterConfig(BaseComponentWriterConfig):
     main_file: str = "UnsatZone_MAIN.dat"
 
     # Output files (optional)
-    budget_file: str = "../Results/UZBud.hdf"
-    zbudget_file: str = "../Results/UZZBud.hdf"
-    final_results_file: str = "../Results/FinalUZ.out"
+    budget_file: str = "..\\Results\\UZBud.hdf"
+    zbudget_file: str = "..\\Results\\UZZBud.hdf"
+    final_results_file: str = "..\\Results\\FinalUZ.out"
 
     def _get_subdir(self) -> str:
         return self.unsatzone_subdir

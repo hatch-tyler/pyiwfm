@@ -182,6 +182,41 @@ Added
 Fixed
 ~~~~~
 
+- **Models built in Python could not be run by IWFM.** Found by the new
+  Theis benchmark, which writes a model assembled with pyiwfm's API and
+  runs the official executables (models read from IWFM files took other
+  code paths and were not affected, except where noted):
+
+  - The Simulation main file referenced stream, root zone, irrigation
+    fraction, precipitation and ET files for models without them. Those
+    slots are now left blank when the file was not written.
+  - ``Results/`` was not created; IWFM does not create folders for its
+    outputs.
+  - Default output names were written as ``../Results/...``. Official
+    IWFM ends a value at the first ``/``, so it read ``..``. All writers
+    now default to ``..\Results\...`` (stream, lake, root zone, small
+    watershed and unsaturated zone writers too).
+  - The GW main file was written from a template whose aquifer-parameter
+    section IWFM and pyiwfm's own reader misread: six factor lines instead
+    of IWFM's one ``FX FKH FS FN FV FL`` line, columns ordered Kh, Kv, Ss,
+    Sy (so Ss was read as Sy), the aquitard Kv fixed at 0.1, all layers on
+    one line, and ``DAY`` for ``1DAY``. It now uses the same layout as
+    models read from files (time unit ``GWWriterConfig.aq_time_unit``,
+    default ``1DAY``); the template is removed.
+  - The specified-flow BC file had no time unit. Specified-flow and
+    specified-head files wrote only the first node of each
+    ``BoundaryCondition`` (all models) and rounded values to 0.1.
+  - The BC main file omitted the ``BHYDOUTFL`` line when ``NOUTB`` = 0
+    (IWFM always reads it) and named ``BoundTSD.dat`` without writing it;
+    it is now named only when a boundary condition uses a time-series
+    column or the model has the file.
+- **Budget times were shifted by the computer's UTC offset**
+  (``BudgetReader`` / ``ZBudgetReader`` ``get_values``, ``get_dataframe``
+  and everything built on them, e.g. 8 hours in California). Naive
+  date-times were converted with the local time zone and read back as UTC.
+  CI runs in UTC, so tests did not notice. Times are now UTC epoch seconds
+  (``pyiwfm.io.budget._utils.epoch_seconds``), and the viewer's
+  diagnostics route reads them as UTC.
 - **``PreprocessorBinaryReader`` could not read real IWFM
   ``PreProcessor.bin`` files** (it hit ``EOFError`` in the stream
   section). The layout now follows the IWFM Fortran writers section by
@@ -290,7 +325,8 @@ Changed
 
 - **File names written on Linux are read back.**
 
-  - IWFM ends a value at a ``/`` preceded by whitespace, so an absolute
+  - Official IWFM ends a value at the first ``/``, and the fork (and
+    pyiwfm's readers) at a ``/`` preceded by whitespace, so an absolute
     POSIX path (``/data/model/heads.bin``) came back blank.
   - The pumping main, groundwater main and root zone v4.x writers now
     write such paths relative to ``base_dir``, a new optional argument
@@ -320,6 +356,15 @@ Changed
     requires a successful run. Before, it passed without running anything.
   - CI runs the integration tests on Windows too, where the official
     executables exist.
+  - The sample model is downloaded from the ``iwfm-test-models`` GitHub
+    release (DWR's zip, unmodified, checked against its SHA-256), with
+    the CNRA portal as fallback.
+- **Verification benchmarks** (``tests/integration/test_benchmarks.py``,
+  marker ``verification``): models built with pyiwfm's API are written,
+  run with IWFM and read back, and the results are compared with
+  analytical solutions. First: Theis (1935) on a uniform 100 ft mesh,
+  within 2.5 % of the analytical drawdown from 200 to 2000 ft, plus the
+  hydrograph output and the hourly budget (about 30 s).
 - **Executable downloads default to official IWFM 2026.0.1848.**
 
   - ``IWFMExecutableManager`` (and ``pyiwfm run --download-executables``)

@@ -44,8 +44,8 @@ class SmallWatershedWriterConfig(BaseComponentWriterConfig):
     main_file: str = "SmallWatershed_MAIN.dat"
 
     # Output files (optional)
-    budget_file: str = "../Results/SWShedBud.hdf"
-    final_results_file: str = "../Results/FinalSWShed.out"
+    budget_file: str = "..\\Results\\SWShedBud.hdf"
+    final_results_file: str = "..\\Results\\FinalSWShed.out"
 
     def _get_subdir(self) -> str:
         return self.swshed_subdir

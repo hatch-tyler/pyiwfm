@@ -7,7 +7,7 @@ and time-range filtering used by both ``budget_excel`` and ``zbudget_excel``.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -20,6 +20,16 @@ from numpy.typing import NDArray
 _VOLUME_TYPE_CODES = {1, 2, 3, 6, 7, 8, 9, 10, 11}
 _AREA_TYPE_CODES = {4}
 _LENGTH_TYPE_CODES = {5}
+
+
+def epoch_seconds(dt: datetime) -> float:
+    """Seconds since 1970-01-01 for a naive IWFM date-time, read as UTC.
+
+    ``datetime.timestamp()`` would read a naive value as local time, so
+    converting back with ``pd.to_datetime(..., unit="s")`` (UTC) would
+    shift every time by the machine's UTC offset.
+    """
+    return dt.replace(tzinfo=timezone.utc).timestamp()
 
 
 def apply_unit_conversion(

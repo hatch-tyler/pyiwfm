@@ -145,6 +145,7 @@ def mock_model_full_gw(mock_model):
 
     # Aquifer parameters
     params = MagicMock()
+    params.aquitard_kv = None  # unset, as in AquiferParameters
     params.kh = np.ones((10, 2)) * 10.0
     params.kv = np.ones((10, 2)) * 1.0
     params.specific_storage = np.ones((10, 2)) * 1e-5
@@ -366,9 +367,9 @@ class TestGWComponentWriterWriteMain:
 
         content = path.read_text()
 
-        # Should have default parameters (1.0 for Kh, 0.1 for Kv)
-        assert "1.0000" in content
-        assert "0.1000" in content
+        # A row per node with defaults: Kh 1, Ss 1e-6, Sy 0.1, aquitard Kv 0.1, Kv 0.1
+        rows = [ln.split() for ln in content.splitlines() if ln.startswith("    1  ")]
+        assert [float(v) for v in rows[0][1:]] == [1.0, 1e-6, 0.1, 0.1, 0.1]
 
     def test_write_main_references_component_files(self, mock_model_full_gw, config):
         """Test write_main references other component files."""

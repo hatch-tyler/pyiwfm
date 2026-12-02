@@ -6,8 +6,9 @@ Tests are skipped if paths are not available.
 The sample model can be obtained three ways (checked in this order):
 1. ``IWFM_SAMPLE_MODEL_DIR`` environment variable
 2. Default local path ``~/OneDrive/Desktop/iwfm-2026.0.1848/SampleModel``
-3. Automatic download of the IWFM 2026.0.1848 release from the CNRA data
-   portal (cached at ``~/.cache/pyiwfm/``)
+3. Automatic download (cached at ``~/.cache/pyiwfm/``) of DWR's unmodified
+   ``IWFM-2026.0.1848_SampleModel.zip``: from the ``iwfm-test-models`` GitHub
+   release, checked against its SHA-256, or else from the CNRA data portal
 
 Executables are discovered via :class:`IWFMExecutableManager`, which searches
 the sample model's ``Bin/`` (the official executables shipped with the 2026
@@ -21,6 +22,7 @@ The 2026 sample model has no ``Simulation_MAIN.IN``; use the
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import os
@@ -44,11 +46,22 @@ _DEFAULT_SAMPLE_MODELS = (
     Path.home() / "OneDrive" / "Desktop" / f"iwfm-{_SAMPLE_VERSION}" / "SampleModel",
 )
 
-_IWFM_ZIP_URL = (
-    "https://data.cnra.ca.gov/dataset/"
-    "5c4b82c9-d219-4d71-a6cc-7ea6ccbaa54b/resource/"
-    "22f032bb-3f63-40a8-8980-0325e71d741b/download/"
-    f"iwfm-{_SAMPLE_VERSION}.zip"
+# Download sources, tried in order: (url, sha256 or None to skip the check).
+# The GitHub release holds DWR's sample-model zip unmodified
+# (https://github.com/hatch-tyler/iwfm-test-models); CNRA is the original.
+_SAMPLE_ZIP_SOURCES: tuple[tuple[str, str | None], ...] = (
+    (
+        "https://github.com/hatch-tyler/iwfm-test-models/releases/download/"
+        f"sample-{_SAMPLE_VERSION}/IWFM-{_SAMPLE_VERSION}_SampleModel.zip",
+        "e29439f3282c32b57477a41de3da5b471969280d07c6f3a87a4468cf993afca7",
+    ),
+    (
+        "https://data.cnra.ca.gov/dataset/"
+        "5c4b82c9-d219-4d71-a6cc-7ea6ccbaa54b/resource/"
+        "22f032bb-3f63-40a8-8980-0325e71d741b/download/"
+        f"iwfm-{_SAMPLE_VERSION}.zip",
+        None,
+    ),
 )
 _CACHE_DIR = Path.home() / ".cache" / "pyiwfm" / f"iwfm-{_SAMPLE_VERSION}"
 
@@ -97,6 +110,32 @@ def _extract_sample_model(zf: zipfile.ZipFile, dest: Path) -> bool:
     return False
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _download_sample_zip(zip_path: Path) -> bool:
+    """Download the sample-model zip from the first source that works."""
+    for url, sha256 in _SAMPLE_ZIP_SOURCES:
+        logger.info("Downloading IWFM sample model from %s ...", url)
+        try:
+            request.urlretrieve(url, zip_path)  # noqa: S310
+        except Exception:
+            logger.warning("Failed to download IWFM sample model from %s", url, exc_info=True)
+            zip_path.unlink(missing_ok=True)
+            continue
+        if sha256 is not None and _sha256(zip_path) != sha256:
+            logger.warning("SHA-256 mismatch for %s; discarded", url)
+            zip_path.unlink(missing_ok=True)
+            continue
+        return True
+    return False
+
+
 def _download_and_cache_sample_model() -> Path | None:
     """Download the IWFM release zip and cache its sample model locally.
 
@@ -111,15 +150,8 @@ def _download_and_cache_sample_model() -> Path | None:
     _CACHE_DIR.mkdir(parents=True, exist_ok=True)
     zip_path = _CACHE_DIR / f"iwfm-{_SAMPLE_VERSION}.zip"
 
-    if not zip_path.exists():
-        logger.info("Downloading IWFM sample model from %s ...", _IWFM_ZIP_URL)
-        try:
-            request.urlretrieve(_IWFM_ZIP_URL, zip_path)  # noqa: S310
-        except Exception:
-            logger.warning("Failed to download IWFM sample model", exc_info=True)
-            if zip_path.exists():
-                zip_path.unlink()
-            return None
+    if not zip_path.exists() and not _download_sample_zip(zip_path):
+        return None
 
     try:
         with zipfile.ZipFile(zip_path) as zf:
@@ -199,7 +231,7 @@ def sample_model_path(sample_model_path_session: Path) -> Path:
     Resolution order:
     1. ``IWFM_SAMPLE_MODEL_DIR`` environment variable
     2. Default local path
-    3. Auto-download from CNRA data portal (cached at ``~/.cache/pyiwfm/``)
+    3. Auto-download (GitHub release, then CNRA; cached at ``~/.cache/pyiwfm/``)
     """
     return sample_model_path_session
 

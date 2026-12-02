@@ -190,11 +190,12 @@ class TestGWComponentWriter:
         output_path = writer.write_main()
         content = output_path.read_text()
 
-        # Check for aquifer parameter headers
+        # IWFM's layout: one FX FKH FS FN FV FL line, time units with a count
         assert "Aquifer Parameter Data" in content
-        assert "FACTHK" in content  # Kh conversion factor
+        assert "\n  1.0      1.0      1.0      1.0      1.0      1.0\n" in content
+        assert "1DAY                    / TUNITKH" in content
         assert "Initial Groundwater Heads" in content
-        assert "FACTHINI" in content  # Initial head conversion factor
+        assert "/ FACTHP" in content  # Initial head conversion factor
 
 
 # =============================================================================

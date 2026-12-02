@@ -413,6 +413,10 @@ class CompleteModelWriter:
 
         # Ensure base output directory exists
         self.config.output_dir.mkdir(parents=True, exist_ok=True)
+        # IWFM does not create folders for its output files (Results/...)
+        for key in self.config.DEFAULT_PATHS.keys() | self.config.file_paths.keys():
+            if key.startswith("results_"):
+                self.config.get_path(key).parent.mkdir(parents=True, exist_ok=True)
 
         # Phase 1: Write preprocessor files
         try:
@@ -918,6 +922,19 @@ class CompleteModelWriter:
                 result.files[f"transport_{role}"] = path
         return windows_relpath(files["main"], working_dir)
 
+    def _component_expected(self, key: str) -> bool:
+        """Whether the model has data that should have produced file *key*."""
+        if key == "stream_main":
+            return self.model.streams is not None
+        if key == "rootzone_main":
+            return self.model.rootzone is not None
+        source_key = {
+            "irig_frac": "irig_frac_ts",
+            "precipitation": "precipitation_ts",
+            "et": "et_ts",
+        }[key]
+        return bool(self.model.source_files.get(source_key))
+
     def _write_simulation_main(self, result: ModelWriteResult | None = None) -> Path:
         """Write the Simulation_MAIN.IN file referencing all components."""
         from pyiwfm.io.simulation.writer import (
@@ -1013,6 +1030,23 @@ class CompleteModelWriter:
                 "Transport component (Simulation main slot 13) could not be read; "
                 f"the reference to {self.model.source_files['transport_main']} was omitted"
             )
+
+        # Optional slots whose files were not written (no stream or root
+        # zone component, no precipitation/ET data): IWFM stops on a
+        # reference to a missing file, so leave the slot blank instead.
+        for attr, key, label in (
+            ("stream_main", "stream_main", "stream component"),
+            ("rootzone_main", "rootzone_main", "root zone component"),
+            ("irig_frac", "irig_frac", "irrigation fractions"),
+            ("precip_file", "precipitation", "precipitation"),
+            ("et_file", "et", "evapotranspiration"),
+        ):
+            if getattr(sim_config, attr) and not self.config.get_path(key).exists():
+                setattr(sim_config, attr, "")
+                if result is not None and self._component_expected(key):
+                    result.warnings.append(
+                        f"Simulation main: no {label} file was written; slot left blank"
+                    )
 
         # Title lines
         title_lines = meta.get("title_lines", [])

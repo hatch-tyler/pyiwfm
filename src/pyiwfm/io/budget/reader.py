@@ -38,6 +38,7 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from pyiwfm.core.exceptions import IWFMIOError
+from pyiwfm.io.budget._utils import epoch_seconds
 from pyiwfm.io.timeseries.ascii import iwfm_date_to_iso as iwfm_date_to_iso
 from pyiwfm.io.timeseries.ascii import parse_iwfm_datetime as parse_iwfm_datetime
 
@@ -843,11 +844,11 @@ class BudgetReader:
                     from dateutil.relativedelta import relativedelta
 
                     times = np.array(
-                        [(start + relativedelta(months=i)).timestamp() for i in range(n_timesteps)]
+                        [epoch_seconds(start + relativedelta(months=i)) for i in range(n_timesteps)]
                     )
                 else:
                     delta = timedelta(minutes=ts.delta_t_minutes)
-                    times = np.array([(start + i * delta).timestamp() for i in range(n_timesteps)])
+                    times = np.array([epoch_seconds(start + i * delta) for i in range(n_timesteps)])
             else:
                 times = np.arange(n_timesteps) * ts.delta_t + ts.start_time
 
@@ -906,11 +907,11 @@ class BudgetReader:
                 from dateutil.relativedelta import relativedelta
 
                 times = np.array(
-                    [(start + relativedelta(months=i)).timestamp() for i in range(n_timesteps)]
+                    [epoch_seconds(start + relativedelta(months=i)) for i in range(n_timesteps)]
                 )
             else:
                 delta = timedelta(minutes=ts.delta_t_minutes)
-                times = np.array([(start + i * delta).timestamp() for i in range(n_timesteps)])
+                times = np.array([epoch_seconds(start + i * delta) for i in range(n_timesteps)])
         else:
             times = np.arange(n_timesteps) * ts.delta_t + ts.start_time
 

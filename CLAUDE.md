@@ -28,12 +28,14 @@ pytest tests/ -m property              # Run property-based (Hypothesis) tests
 ```
 
 Integration tests require model data via environment variables:
-- `IWFM_SAMPLE_MODEL_DIR` — path to IWFM Sample Model dir (auto-downloads from CNRA if unset; see `tests/integration/conftest.py`)
+- `IWFM_SAMPLE_MODEL_DIR` — path to IWFM Sample Model dir. If unset, DWR's unmodified sample zip is downloaded from the `hatch-tyler/iwfm-test-models` GitHub release (pinned SHA-256), falling back to CNRA; see `tests/integration/conftest.py`
 - `C2VSIMCG_DIR` — path to C2VSimCG model dir (required for C2VSimCG-specific tests)
 - `C2VSIMFG_DIR` — path to C2VSimFG model dir (enables fine-grid tests such as `tests/integration/test_stratigraphy_roundtrip.py` and `tests/integration/test_calibration_c2vsimfg.py`)
 - `IWFM_FORK_BIN` + `IWFM_FORK_SAMPLE_DIR` — opt-in runs of the IWFM fork (2026.0.1848.rev) in `tests/integration/test_iwfm_fork_runs.py` (PUMPDIST, KOPTDV 110/111, exit status). The fork reads DSS-7 only, so the sample dir must hold DSS-7 time series.
 
 Tests that run IWFM use the official executables shipped in the sample's `Bin/` (Windows; no official Linux 2026 build, so they skip on Linux). `tests/integration/test_iwfm2026_runs.py` cuts the sample to 2 years (`iwfm_run_helpers.py`, session fixtures `short_sample` / `short_flow_run`) and checks budgets, root zone v4.13, transport and runner behaviour against IWFM in ~2 minutes.
+
+Verification benchmarks (`pytest -m verification`, `tests/integration/test_benchmarks.py`) build models with pyiwfm's API (`benchmark_models.py`), write them, run IWFM and compare with analytical solutions (`analytical.py`, no SciPy). IWFM specifics that matter when building such models: a layer whose top equals the ground surface is always unconfined (storage = Sy), so a confined layer needs a confining unit above it; and IWFM's results degrade badly on elongated elements (a graded tensor mesh with aspect ratios to ~140 gave drawdowns 80–90% low), so use near-square elements. Official IWFM ends any value at the first `/` — never write `/` in a path.
 - `C2VSIMFG_SUBS_HDF` — explicit path to the C2VSimFG `SubsidenceAll.hdf`; alternatively `C2VSIMFG_DIR` is searched for `Results/C2VSimFG_SubsidenceAll.hdf` (unskips the 3 tests in `tests/unit/test_results_extraction_subsidence.py`)
 
 The `[dev]` extra depends on `[mesh]`, so `pip install -e ".[dev]"` gives a full test env (triangle + gmsh wrappers run). `pytest-benchmark` and `hypothesis` are also in `[dev]`; lean installs that skip `[dev]` still collect the rest of the suite cleanly via `pytest.importorskip` guards.

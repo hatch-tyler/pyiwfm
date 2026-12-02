@@ -33,6 +33,8 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
+from pyiwfm.io.budget._utils import epoch_seconds
+
 logger = logging.getLogger(__name__)
 
 # ZBudget data type codes (from ZBudget_Parameters.f90)
@@ -575,11 +577,11 @@ class ZBudgetReader:
                 from dateutil.relativedelta import relativedelta
 
                 times = np.array(
-                    [(start + relativedelta(months=i)).timestamp() for i in range(n_timesteps)]
+                    [epoch_seconds(start + relativedelta(months=i)) for i in range(n_timesteps)]
                 )
             else:
                 delta = timedelta(minutes=ts.delta_t_minutes)
-                times = np.array([(start + i * delta).timestamp() for i in range(n_timesteps)])
+                times = np.array([epoch_seconds(start + i * delta) for i in range(n_timesteps)])
         else:
             times = np.arange(n_timesteps, dtype=np.float64)
 

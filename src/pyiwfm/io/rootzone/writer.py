@@ -64,10 +64,10 @@ class RootZoneWriterConfig(BaseComponentWriterConfig):
     surface_flow_dest_file: str = "SurfaceFlowDest.dat"
 
     # Output files
-    lwu_budget_file: str = "../Results/LWU.hdf"
-    rz_budget_file: str = "../Results/RootZone.hdf"
-    lwu_zbudget_file: str = "../Results/LWU_ZBud.hdf"
-    rz_zbudget_file: str = "../Results/RootZone_ZBud.hdf"
+    lwu_budget_file: str = "..\\Results\\LWU.hdf"
+    rz_budget_file: str = "..\\Results\\RootZone.hdf"
+    lwu_zbudget_file: str = "..\\Results\\LWU_ZBud.hdf"
+    rz_zbudget_file: str = "..\\Results\\RootZone_ZBud.hdf"
 
     # Simulation parameters
     convergence: float = 0.001

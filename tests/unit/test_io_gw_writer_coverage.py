@@ -328,12 +328,12 @@ class TestGWComponentWriterWriteMain:
         return model
 
     def test_write_main_creates_file(self, tmp_path: Path) -> None:
-        """write_main() creates the GW main file using template."""
+        """write_main() writes the IWFM layout itself (no template), also for
+        a model built in Python."""
         from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = self._make_mock_gw_model()
         mock_engine = MagicMock()
-        mock_engine.render_template.return_value = "C  GW MAIN HEADER\n"
 
         config = GWWriterConfig(output_dir=tmp_path)
         writer = GWComponentWriter(model, config, template_engine=mock_engine)
@@ -341,14 +341,17 @@ class TestGWComponentWriterWriteMain:
 
         assert path.exists()
         content = path.read_text()
-        assert "GW MAIN HEADER" in content
-        mock_engine.render_template.assert_called_once()
+        assert "GROUNDWATER COMPONENT MAIN DATA FILE" in content
+        assert "#4.0" in content
+        mock_engine.render_template.assert_not_called()
 
     def test_write_main_with_aquifer_params(self, tmp_path: Path) -> None:
         """write_main() includes aquifer parameter data when present."""
         from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         params = MagicMock()
+
+        params.aquitard_kv = None  # unset, as in AquiferParameters
         params.kh = np.array([[5.0, 3.0], [4.0, 2.0], [3.5, 1.5]])
         params.kv = np.array([[0.5, 0.3], [0.4, 0.2], [0.35, 0.15]])
         params.specific_storage = np.array([[1e-5, 1e-6], [2e-5, 2e-6], [3e-5, 3e-6]])

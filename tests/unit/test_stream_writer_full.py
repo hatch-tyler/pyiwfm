@@ -284,10 +284,10 @@ class TestStreamWriterConfig:
         """Test default output file paths."""
         config = StreamWriterConfig(output_dir=tmp_path)
 
-        assert config.strm_budget_file == "../Results/StrmBud.hdf"
-        assert config.strm_node_budget_file == "../Results/StrmNodeBud.hdf"
-        assert config.strm_hyd_file == "../Results/StrmHyd.out"
-        assert config.diver_detail_file == "../Results/DiverDetail.hdf"
+        assert config.strm_budget_file == "..\\Results\\StrmBud.hdf"
+        assert config.strm_node_budget_file == "..\\Results\\StrmNodeBud.hdf"
+        assert config.strm_hyd_file == "..\\Results\\StrmHyd.out"
+        assert config.diver_detail_file == "..\\Results\\DiverDetail.hdf"
 
     def test_default_unit_conversions(self, tmp_path):
         """Test default unit conversion values."""

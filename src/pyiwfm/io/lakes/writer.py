@@ -61,8 +61,8 @@ class LakeWriterConfig(BaseComponentWriterConfig):
     max_elev_file: str = "MaxLakeElev.dat"
 
     # Output files (optional)
-    lake_budget_file: str = "../Results/LakeBud.hdf"
-    final_elev_file: str = "../Results/FinalLakeElev.out"
+    lake_budget_file: str = "..\\Results\\LakeBud.hdf"
+    final_elev_file: str = "..\\Results\\FinalLakeElev.out"
 
     # Unit conversions
     conductivity_factor: float = 1.0

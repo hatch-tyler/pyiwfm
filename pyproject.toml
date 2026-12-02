@@ -156,6 +156,7 @@ markers = [
     "property: marks tests as property-based tests",
     "roundtrip: marks tests as roundtrip integration tests",
     "benchmark: marks tests as performance benchmarks",
+    "verification: compares IWFM results with analytical solutions",
 ]
 
 [tool.coverage.run]

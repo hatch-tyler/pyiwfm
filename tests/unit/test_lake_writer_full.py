@@ -146,8 +146,8 @@ class TestLakeWriterConfig:
         """Test default output file paths."""
         config = LakeWriterConfig(output_dir=tmp_path)
 
-        assert config.lake_budget_file == "../Results/LakeBud.hdf"
-        assert config.final_elev_file == "../Results/FinalLakeElev.out"
+        assert config.lake_budget_file == "..\\Results\\LakeBud.hdf"
+        assert config.final_elev_file == "..\\Results\\FinalLakeElev.out"
 
     def test_default_unit_conversions(self, tmp_path):
         """Test default unit conversion values."""

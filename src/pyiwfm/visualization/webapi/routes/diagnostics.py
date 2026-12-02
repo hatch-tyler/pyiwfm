@@ -586,7 +586,10 @@ def get_stream_node_budget(
         times: list[str] = []
         for t in times_arr:
             try:
-                dt = datetime.datetime.fromtimestamp(float(t))
+                # Budget times are UTC epoch seconds (pyiwfm.io.budget)
+                dt = datetime.datetime.fromtimestamp(float(t), tz=datetime.timezone.utc).replace(
+                    tzinfo=None
+                )
                 times.append(dt.isoformat())
             except (ValueError, OSError):
                 times.append(str(t))

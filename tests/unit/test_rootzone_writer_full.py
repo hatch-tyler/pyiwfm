@@ -170,10 +170,10 @@ class TestRootZoneWriterConfig:
         """Test default output file paths."""
         config = RootZoneWriterConfig(output_dir=tmp_path)
 
-        assert config.lwu_budget_file == "../Results/LWU.hdf"
-        assert config.rz_budget_file == "../Results/RootZone.hdf"
-        assert config.lwu_zbudget_file == "../Results/LWU_ZBud.hdf"
-        assert config.rz_zbudget_file == "../Results/RootZone_ZBud.hdf"
+        assert config.lwu_budget_file == "..\\Results\\LWU.hdf"
+        assert config.rz_budget_file == "..\\Results\\RootZone.hdf"
+        assert config.lwu_zbudget_file == "..\\Results\\LWU_ZBud.hdf"
+        assert config.rz_zbudget_file == "..\\Results\\RootZone_ZBud.hdf"
 
     def test_default_simulation_parameters(self, tmp_path):
         """Test default simulation parameter values."""

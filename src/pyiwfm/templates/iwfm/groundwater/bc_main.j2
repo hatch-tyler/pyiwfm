@@ -22,8 +22,9 @@ C-------------------------------------------------------------------------------
 C   NOUTB  ; Number of boundary node output locations
 C-------------------------------------------------------------------------------
     {{ n_bc_output_nodes | fortran_int(10) }}                         / NOUTB
-{% if n_bc_output_nodes > 0 %}
+C   IWFM reads BHYDOUTFL even when NOUTB = 0
     {{ bc_output_file | pad_right(40) }} / BHYDOUTFL
+{% if n_bc_output_nodes > 0 %}
 {% for node in bc_output_nodes %}
      {{ node.id | fortran_int(5) }}      {{ node.layer | fortran_int(1) }}            {{ node.node | fortran_int(5) }}       {{ node.name }}
 {% endfor %}

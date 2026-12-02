@@ -65,10 +65,10 @@ class StreamWriterConfig(BaseComponentWriterConfig):
     diversions_file: str = "Diversions.dat"
 
     # Output files (optional)
-    strm_budget_file: str = "../Results/StrmBud.hdf"
-    strm_node_budget_file: str = "../Results/StrmNodeBud.hdf"
-    strm_hyd_file: str = "../Results/StrmHyd.out"
-    diver_detail_file: str = "../Results/DiverDetail.hdf"
+    strm_budget_file: str = "..\\Results\\StrmBud.hdf"
+    strm_node_budget_file: str = "..\\Results\\StrmNodeBud.hdf"
+    strm_hyd_file: str = "..\\Results\\StrmHyd.out"
+    diver_detail_file: str = "..\\Results\\DiverDetail.hdf"
 
     # Unit conversions
     flow_factor: float = 0.000022957  # cu.ft./day -> ac.ft./day
