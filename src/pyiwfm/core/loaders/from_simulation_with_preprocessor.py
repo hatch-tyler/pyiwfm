@@ -138,6 +138,8 @@ def load_from_simulation_with_preprocessor(
     model.metadata["supply_adjust_option"] = sim_config.supply_adjust_option
     model.metadata["debug_flag"] = sim_config.debug_flag
     model.metadata["cache_size"] = sim_config.cache_size
+    model.metadata["restart_flag"] = sim_config.restart_flag
+    model.metadata["restart_output_flag"] = sim_config.restart_output_flag
 
     # Store additional file paths (resolve to absolute using base_dir)
     if sim_config.binary_preprocessor_file:
@@ -169,6 +171,14 @@ def load_from_simulation_with_preprocessor(
     if sim_config.et_file:
         model.metadata["et_file"] = str(sim_config.et_file)
         model.source_files["et_ts"] = _resolve_path(base_dir, str(sim_config.et_file))
+    if sim_config.kc_file:
+        model.metadata["kc_file"] = str(sim_config.kc_file)
+        model.source_files["kc_ts"] = _resolve_path(base_dir, str(sim_config.kc_file))
+    if sim_config.transport_file:
+        model.metadata["transport_file"] = str(sim_config.transport_file)
+        model.source_files["transport_main"] = _resolve_path(
+            base_dir, str(sim_config.transport_file)
+        )
     if sim_config.title_lines:
         model.metadata["title_lines"] = sim_config.title_lines
 

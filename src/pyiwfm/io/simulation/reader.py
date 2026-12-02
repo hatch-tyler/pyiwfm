@@ -8,6 +8,7 @@ and output control settings.
 
 from __future__ import annotations
 
+import io as _io
 import re as _re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -28,6 +29,58 @@ from pyiwfm.io.ascii.reader import (
 from pyiwfm.io.ascii.reader import (
     strip_inline_comment as _strip_comment,
 )
+
+#: Valid values of the RESTART flag in the Simulation main file.
+#: 0 = normal run; 1 = restart from the last time step saved in the restart
+#: binary file; 2 = start at BDT using the restart binary file as initial
+#: conditions (IWFM 2026.0.1848+).
+VALID_RESTART_FLAGS: frozenset[int] = frozenset({0, 1, 2})
+
+#: Valid values of KOPTDV (supply adjustment option). The ones digit turns
+#: diversion adjustment on/off and the tens digit pumping adjustment; a
+#: leading ``1`` (110/111) additionally holds diversions that are short of
+#: stream flow while pumping is adjusted (integrated-water-flow-model fork,
+#: 2026.0.1848.rev). 100 and 101 are rejected because the hold needs pumping
+#: adjustment.
+VALID_SUPPLY_ADJUST_OPTIONS: frozenset[int] = frozenset({0, 1, 10, 11, 110, 111})
+
+
+def validate_restart_flag(value: int, line_number: int | None = None) -> int:
+    """Return *value* if it is a valid RESTART flag, else raise.
+
+    Raises
+    ------
+    FileFormatError
+        If *value* is not 0, 1 or 2 (IWFM stops with "Invalid value for
+        RESTART").
+    """
+    if value not in VALID_RESTART_FLAGS:
+        raise FileFormatError(
+            f"Invalid value for RESTART: {value} (expected 0, 1 or 2)",
+            line_number=line_number,
+        )
+    return value
+
+
+def validate_supply_adjust_option(value: int, line_number: int | None = None) -> int:
+    """Return *value* if it is a valid KOPTDV supply-adjustment option, else raise.
+
+    Raises
+    ------
+    FileFormatError
+        If *value* is not one of 0, 1, 10, 11, 110, 111.
+    """
+    if value in VALID_SUPPLY_ADJUST_OPTIONS:
+        return value
+    if value in (100, 101):
+        raise FileFormatError(
+            f"KOPTDV = {value}: holding diversions needs pumping adjustment; use 110 or 111",
+            line_number=line_number,
+        )
+    raise FileFormatError(
+        f"Invalid value for KOPTDV: {value} (expected 0, 1, 10, 11, 110 or 111)",
+        line_number=line_number,
+    )
 
 
 def _format_iwfm_datetime(dt: datetime) -> str:
@@ -52,7 +105,9 @@ class SimulationConfig:
         end_date: Simulation end datetime
         time_step_length: Length of each time step
         time_step_unit: Unit of time step (DAY, HOUR, etc.)
-        restart_flag: Restart option (0=No, 1=Yes)
+        restart_flag: RESTART option (0 = normal run, 1 = restart from the
+            restart binary file, 2 = start at BDT using the restart binary
+            file as initial conditions; see :data:`VALID_RESTART_FLAGS`)
         output_interval: Output interval (multiple of time step)
         preprocessor_file: Path to preprocessor main file
         binary_preprocessor_file: Path to preprocessor binary output
@@ -66,7 +121,9 @@ class SimulationConfig:
         supply_adjust_file: Path to supply adjustment specification file
         precipitation_file: Path to precipitation data file
         et_file: Path to evapotranspiration data file
-        kc_file: Path to crop/habitat coefficient data file
+        kc_file: Path to crop/habitat coefficient data file (slot 12)
+        transport_file: Path to transport component main file (slot 13,
+            IWFM 2026.0.1848+)
         output_dir: Directory for output files
         restart_output_flag: Generate restart file (0=No, 1=Yes)
         debug_flag: Debug output level (-1, 0, or 1)
@@ -78,7 +135,8 @@ class SimulationConfig:
         convergence_tolerance: Flow convergence tolerance (STOPC)
         convergence_volume: Volume convergence tolerance (STOPCVL)
         convergence_supply: Supply adjustment convergence tolerance (STOPCSP)
-        supply_adjust_option: Water supply adjustment flag
+        supply_adjust_option: KOPTDV supply adjustment flag (see
+            :data:`VALID_SUPPLY_ADJUST_OPTIONS`)
     """
 
     model_name: str = "IWFM_Model"
@@ -112,6 +170,7 @@ class SimulationConfig:
     precipitation_file: Path | None = None
     et_file: Path | None = None
     kc_file: Path | None = None
+    transport_file: Path | None = None
 
     # Output directory
     output_dir: Path | None = None
@@ -250,6 +309,8 @@ class SimulationWriter:
         end_str = _format_iwfm_datetime(config.end_date)
         f.write(f"{end_str:<40} / END_DATE\n")
 
+        f.write(f"{config.restart_flag:<10}                              / RESTART\n")
+
         # Time step
         f.write(f"{config.time_step_length:<10}                              / TIME_STEP_LENGTH\n")
         f.write(
@@ -303,6 +364,9 @@ class SimulationWriter:
 
         if config.kc_file:
             f.write(f"{str(config.kc_file):<60} / KC_FILE\n")
+
+        if config.transport_file:
+            f.write(f"{str(config.transport_file):<60} / TRANSPORT_FILE\n")
 
         f.write("C\n")
 
@@ -397,6 +461,10 @@ class SimulationReader:
 
                 try:
                     self._parse_config_line(config, value, desc_upper)
+                except FileFormatError as e:
+                    if e.line_number is None:
+                        e.line_number = line_num
+                    raise
                 except ValueError as e:
                     raise FileFormatError(
                         f"Error parsing value: '{value}'", line_number=line_num
@@ -423,8 +491,10 @@ class SimulationReader:
             config.end_date = self._parse_datetime(value)
 
         # --- Restart flag ------------------------------------------------
-        elif desc in ("RESTART", "ISTRT"):
-            config.restart_flag = int(value)
+        elif desc == "RESTART":
+            config.restart_flag = validate_restart_flag(int(value))
+        elif desc == "ISTRT":
+            config.restart_output_flag = int(value)
 
         # --- Time step ---------------------------------------------------
         # C2VSimFG combined format: UNITT → value like "1MON", "2HOUR"
@@ -461,7 +531,7 @@ class SimulationReader:
 
         # --- Supply adjustment -------------------------------------------
         elif desc in ("KOPTDV", "SUPPLY_ADJUST_OPTION"):
-            config.supply_adjust_option = int(value)
+            config.supply_adjust_option = validate_supply_adjust_option(int(value))
 
         # --- Component files ---------------------------------------------
         # Binary preprocessor must be checked before plain preprocessor
@@ -491,6 +561,8 @@ class SimulationReader:
             config.et_file = Path(value)
         elif desc.startswith("12:") or ("CROP" in desc and "COEFF" in desc):
             config.kc_file = Path(value)
+        elif desc.startswith("13:") or ("TRANSPORT" in desc and "FILE" in desc):
+            config.transport_file = Path(value)
 
         # --- Output control ----------------------------------------------
         elif "OUTPUT" in desc and "DIR" in desc:
@@ -533,7 +605,7 @@ class IWFMSimulationReader:
         self._line_num = 0
 
     # Ordered list of (field_name, position_label) for the fixed 11 input-file
-    # slots that precede the optional 12th (KC) slot. Paths are resolved
+    # slots that precede the optional 12th (KC) and 13th (transport) slots. Paths are resolved
     # against ``base_dir`` and assigned only when the line is non-empty.
     _INPUT_FILE_FIELDS: tuple[tuple[str, str], ...] = (
         ("binary_preprocessor_file", "binary preprocessor"),
@@ -547,6 +619,13 @@ class IWFMSimulationReader:
         ("supply_adjust_file", "supply adjustment"),
         ("precipitation_file", "precipitation data"),
         ("et_file", "ET data"),
+    )
+
+    # Optional trailing file slots, in order. IWFM (``SIM_ReadMainControlData``)
+    # counts the contiguous block of file-name lines and accepts 11, 12 or 13.
+    _OPTIONAL_FILE_FIELDS: tuple[tuple[str, str], ...] = (
+        ("kc_file", "crop/habitat coefficient"),
+        ("transport_file", "transport component main"),
     )
 
     def read(self, filepath: Path | str, base_dir: Path | None = None) -> SimulationConfig:
@@ -566,12 +645,15 @@ class IWFMSimulationReader:
         config = SimulationConfig()
         self._line_num = 0
 
-        with open(filepath, encoding="utf-8") as f:
-            self._read_titles(f, config)
-            bdt_already_read = self._read_input_files(f, config, base_dir)
-            self._read_time_settings(f, config, bdt_already_read)
-            self._read_processing_options(f, config)
-            self._read_solver_settings(f, config)
+        # Read into memory so the file-name block can peek ahead (tell/seek
+        # is unavailable on a text file object once it has been iterated).
+        with open(filepath, encoding="utf-8") as fh:
+            f = _io.StringIO(fh.read())
+        self._read_titles(f, config)
+        bdt_already_read = self._read_input_files(f, config, base_dir)
+        self._read_time_settings(f, config, bdt_already_read)
+        self._read_processing_options(f, config)
+        self._read_solver_settings(f, config)
 
         # Default model_name from first title if caller never set one.
         if config.model_name == "IWFM_Model" and config.title_lines:
@@ -592,26 +674,48 @@ class IWFMSimulationReader:
         config: SimulationConfig,
         base_dir: Path,
     ) -> bool:
-        """Section 2 — 11 required/optional input-file paths + 12th KC slot.
+        """Section 2 — 11 input-file paths plus optional slot 12 (KC) and
+        slot 13 (transport, IWFM 2026.0.1848+).
 
-        The 12th slot is optional (backward compatibility): if the line parses
-        as an IWFM ``MM/DD/YYYY`` date it's actually the BDT value from
-        Section 3 and no KC file is present. Returns ``True`` in that case so
-        the caller can skip re-reading BDT.
+        Like IWFM, the block of file-name lines is counted: it ends at the
+        next comment line, so 11, 12 or 13 lines are accepted. A slot with no
+        file name (``/12: ...``) still counts. For bare files without comment
+        separators, a line that looks like a BDT value (an ``MM/DD/YYYY``
+        date) also ends the block; it is consumed as BDT and ``True`` is
+        returned so the caller skips re-reading BDT.
+
+        *f* must support ``tell``/``seek`` (e.g. :class:`io.StringIO`).
         """
         for attr, _label in self._INPUT_FILE_FIELDS:
             value = _next_data_or_empty(f)
             if value:
                 setattr(config, attr, _resolve_path_f(base_dir, value))
 
-        kc_or_bdt = _next_data_or_empty(f)
-        if not kc_or_bdt:
-            return False
-        if self._looks_like_datetime(kc_or_bdt):
-            config.start_date = _parse_iwfm_datetime(kc_or_bdt)
-            return True
-        config.kc_file = _resolve_path_f(base_dir, kc_or_bdt)
+        for attr, _label in self._OPTIONAL_FILE_FIELDS:
+            line = self._next_block_line(f)
+            if line is None:
+                return False
+            value, _ = _strip_comment(line)
+            if self._looks_like_datetime(value):
+                config.start_date = _parse_iwfm_datetime(value)
+                return True
+            if value:
+                setattr(config, attr, _resolve_path_f(base_dir, value))
         return False
+
+    @staticmethod
+    def _next_block_line(f: TextIO) -> str | None:
+        """Return the next raw line if it continues the current data block.
+
+        Returns ``None`` and leaves the stream position unchanged at EOF or
+        when the next line is a comment or blank, i.e. the block has ended.
+        """
+        pos = f.tell()
+        line = f.readline()
+        if not line or _is_comment_line(line):
+            f.seek(pos)
+            return None
+        return line
 
     def _read_time_settings(
         self,
@@ -627,7 +731,7 @@ class IWFMSimulationReader:
 
         restart_str = _next_data_or_empty(f)
         if restart_str:
-            config.restart_flag = int(restart_str)
+            config.restart_flag = validate_restart_flag(int(restart_str))
 
         unitt_str = _next_data_or_empty(f)
         if unitt_str:
@@ -707,7 +811,7 @@ class IWFMSimulationReader:
         if self._looks_like_integer(second):
             # 6-line: first=STOPCSP, second=KOPTDV.
             config.convergence_supply = float(first)
-            config.supply_adjust_option = int(float(second))
+            config.supply_adjust_option = validate_supply_adjust_option(int(float(second)))
             return
 
         # 7-line: first=STOPCVL, second=STOPCSP, followed by KOPTDV.
@@ -715,7 +819,7 @@ class IWFMSimulationReader:
         config.convergence_supply = float(second)
         kopt_str = _next_data_or_empty(f)
         if kopt_str:
-            config.supply_adjust_option = int(float(kopt_str))
+            config.supply_adjust_option = validate_supply_adjust_option(int(float(kopt_str)))
 
     @staticmethod
     def _looks_like_datetime(value: str) -> bool:

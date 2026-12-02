@@ -32,6 +32,7 @@ class TestSimulationRun:
     def test_simulation_runs_on_sample_model(
         self,
         sample_model_path: Path,
+        sample_simulation_main: Path,
         simulation_exe: Path,
         tmp_path: Path,
     ) -> None:
@@ -49,9 +50,10 @@ class TestSimulationRun:
             pytest.skip("Simulation directory not found in sample model")
 
         # Look for simulation input file
-        sim_inputs = list(sim_dir.glob("*.in")) + list(sim_dir.glob("*.dat"))
-        if not sim_inputs:
+        sim_main = sim_dir / sample_simulation_main.name
+        if not sim_main.exists():
             pytest.skip("No Simulation input files found")
+        sim_inputs = [sim_main]
 
         # Run simulation
         result = subprocess.run(

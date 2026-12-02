@@ -51,13 +51,14 @@ class SimulationMainConfig:
     supply_adjust: str = "SupplyAdjust.dat"
     precip_file: str = "Precip.dat"
     et_file: str = "ET.dat"
-    kc_file: str = ""  # Crop coefficient
+    kc_file: str = ""  # Crop coefficient (slot 12)
+    transport_file: str = ""  # Transport component main (slot 13, IWFM 2026.0.1848+)
 
     # Simulation period (default 10-year simulation)
     begin_date: str = "09/30/1990_24:00"
     end_date: str = "09/30/2000_24:00"
     time_step: str = "1DAY"
-    restart: int = 0
+    restart: int = 0  # 0, 1, or 2 (start at BDT using the restart file)
 
     # Output options
     istrt: int = 0  # Restart file generation
@@ -140,6 +141,14 @@ class SimulationMainWriter(TemplateWriter):
         Path
             Path to written file
         """
+        from pyiwfm.io.simulation.reader import (
+            validate_restart_flag,
+            validate_supply_adjust_option,
+        )
+
+        validate_restart_flag(self.config.restart)
+        validate_supply_adjust_option(self.config.supply_adjust_option)
+
         output_path = self.config.main_path
         self._ensure_dir(output_path)
 
@@ -170,6 +179,7 @@ class SimulationMainWriter(TemplateWriter):
             "precip_file": self.config.precip_file,
             "et_file": self.config.et_file,
             "kc_file": self.config.kc_file,
+            "transport_file": self.config.transport_file,
             "begin_date": self.config.begin_date,
             "restart": self.config.restart,
             "time_step": self.config.time_step,

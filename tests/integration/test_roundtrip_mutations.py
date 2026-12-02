@@ -27,10 +27,10 @@ from pyiwfm.io import save_complete_model
 
 
 @pytest.fixture
-def loaded_sample_model(sample_model_path: Path) -> IWFMModel:
+def loaded_sample_model(sample_model_path: Path, sample_simulation_main: Path) -> IWFMModel:
     """Load the IWFM Sample Model with both simulation and preprocessor files."""
     return IWFMModel.from_simulation_with_preprocessor(
-        simulation_file=sample_model_path / "Simulation" / "Simulation_MAIN.IN",
+        simulation_file=sample_simulation_main,
         preprocessor_file=sample_model_path / "Preprocessor" / "PreProcessor_MAIN.IN",
     )
 

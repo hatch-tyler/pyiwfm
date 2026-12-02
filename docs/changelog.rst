@@ -12,6 +12,21 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 Added
 ~~~~~
 
+- **IWFM 2026.0.1848 Simulation main file support** (P0 of the IWFM 2026
+  work). The file-name block is now counted the way IWFM counts it, so 11,
+  12 or 13 lines are accepted. Slot 13 is the transport component main
+  file, read into ``SimulationConfig.transport_file``. Before this change
+  every 2026 main file failed with ``ValueError`` because the blank slot 13
+  was read as BDT. The writer and template emit slot 12 (KC) and slot 13
+  only when they are set, so files stay readable by IWFM 2025 executables.
+- **RESTART = 2** (start at BDT using the restart binary file as initial
+  conditions) is accepted. RESTART is validated against {0, 1, 2}, as
+  IWFM 2026 does.
+- **KOPTDV 110 / 111** (hold short diversions while pumping is adjusted,
+  integrated-water-flow-model fork 2026.0.1848.rev) are accepted.
+  KOPTDV is validated against {0, 1, 10, 11, 110, 111}, and 100 / 101 are
+  rejected with "use 110 or 111".
+
 - **Numba JIT kernel for the calibration FE-interpolation hot path**.
   New ``pyiwfm.calibration._kernels`` module hosts both a pure-numpy
   fallback (always available) and a ``@numba.njit(cache=True)`` JIT
@@ -28,6 +43,21 @@ Added
   ``tests/unit/test_calibration_kernels.py``. See
   ``docs/user_guide/calibration.rst`` § Performance for the
   three-engine story (pure-numpy / Numba / FortranBackend).
+
+Fixed
+~~~~~
+
+- ``CompleteModelWriter`` now preserves RESTART, ISTRT and the KC file
+  (slot 12) on read → write. Before, the KC slot was never written and
+  RESTART / ISTRT were reset to 0. The transport slot is omitted with a
+  warning until the transport component writer lands.
+- The keyword ``SimulationReader`` mapped both ``RESTART`` and ``ISTRT`` to
+  ``restart_flag``. ``ISTRT`` now sets ``restart_output_flag``.
+- ``roundtrip.config`` main-file discovery is case-insensitive and
+  deterministic, and finds the 2026 sample's ``Simulation_Monthly_MAIN.IN``.
+- Integration tests use the IWFM 2026.0.1848 sample model: new CNRA
+  download, nested/any-depth archive layout, the official executables in
+  ``SampleModel/Bin``, and a ``sample_simulation_main`` fixture.
 
 Changed
 ~~~~~~~

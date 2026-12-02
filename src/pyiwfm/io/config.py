@@ -544,6 +544,7 @@ class ModelWriteConfig:
         "preprocessor_bin": "Simulation/PreProcessor.bin",
         "precipitation": "Simulation/Precip.dat",
         "et": "Simulation/ET.dat",
+        "kc": "Simulation/CropHabitatCoef.dat",
         "irig_frac": "Simulation/IrigFrac.dat",
         "supply_adjust": "Simulation/SupplyAdjust.dat",
         "dss_ts_file": "Simulation/climate_data.dss",

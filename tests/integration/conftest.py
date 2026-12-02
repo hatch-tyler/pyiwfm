@@ -5,18 +5,26 @@ Tests are skipped if paths are not available.
 
 The sample model can be obtained three ways (checked in this order):
 1. ``IWFM_SAMPLE_MODEL_DIR`` environment variable
-2. Default local path ``~/OneDrive/Desktop/iwfm-2025.0.1747/samplemodel``
-3. Automatic download from the CNRA data portal (cached at ``~/.cache/pyiwfm/``)
+2. Default local path ``~/OneDrive/Desktop/iwfm-2026.0.1848/SampleModel``
+3. Automatic download of the IWFM 2026.0.1848 release from the CNRA data
+   portal (cached at ``~/.cache/pyiwfm/``)
 
-Executables are discovered via :class:`IWFMExecutableManager` which searches
-local ``Bin/`` directories first and falls back to downloading Linux/Windows
-binaries from GitHub releases.
+Executables are discovered via :class:`IWFMExecutableManager`, which searches
+the sample model's ``Bin/`` (the official executables shipped with the 2026
+sample model) and a sibling ``Bin/`` (2025 layout) first, then falls back to
+downloading binaries from GitHub releases.
+
+The 2026 sample model has no ``Simulation_MAIN.IN``; use the
+``sample_simulation_main`` fixture, which falls back to
+``Simulation_Monthly_MAIN.IN``.
 """
 
 from __future__ import annotations
 
+import io
 import logging
 import os
+import re
 import shutil
 import zipfile
 from pathlib import Path
@@ -30,20 +38,25 @@ logger = logging.getLogger(__name__)
 # Default paths (fallbacks when env vars not set)
 # ---------------------------------------------------------------------------
 
-_DEFAULT_SAMPLE_MODEL = str(
-    Path.home() / "OneDrive" / "Desktop" / "iwfm-2025.0.1747" / "samplemodel"
+_SAMPLE_VERSION = "2026.0.1848"
+
+_DEFAULT_SAMPLE_MODELS = (
+    Path.home() / "OneDrive" / "Desktop" / f"iwfm-{_SAMPLE_VERSION}" / "SampleModel",
 )
 
 _IWFM_ZIP_URL = (
     "https://data.cnra.ca.gov/dataset/"
     "5c4b82c9-d219-4d71-a6cc-7ea6ccbaa54b/resource/"
-    "db90dd10-4080-4bf0-b8d9-8ad83161edd5/download/"
-    "iwfm-2025.0.1747.zip"
+    "22f032bb-3f63-40a8-8980-0325e71d741b/download/"
+    f"iwfm-{_SAMPLE_VERSION}.zip"
 )
-_CACHE_DIR = Path.home() / ".cache" / "pyiwfm" / "iwfm-2025.0.1747"
+_CACHE_DIR = Path.home() / ".cache" / "pyiwfm" / f"iwfm-{_SAMPLE_VERSION}"
 
-# Directories to extract from the zip (top-level entries inside the archive)
-_EXTRACT_PREFIXES = ("samplemodel/", "Bin/")
+# The sample-model folder at any depth, any case ("samplemodel/" in the 2025
+# release zip, "IWFM/IWFM-2026.0.1848/SampleModel/" in 2026).
+_SAMPLE_DIR_RE = re.compile(r"^(?:.*/)?samplemodel/", re.IGNORECASE)
+# A nested release archive (the 2026 release zips each part separately).
+_NESTED_SAMPLE_ZIP_RE = re.compile(r"samplemodel[^/]*\.zip$", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -51,21 +64,53 @@ _EXTRACT_PREFIXES = ("samplemodel/", "Bin/")
 # ---------------------------------------------------------------------------
 
 
-def _download_and_cache_sample_model() -> Path | None:
-    """Download the IWFM 2025 sample model zip and cache locally.
+def _extract_sample_model(zf: zipfile.ZipFile, dest: Path) -> bool:
+    """Extract the sample-model folder of *zf* into *dest*.
 
-    Extracts only ``samplemodel/`` and ``Bin/`` from the archive.
-    Returns the path to the ``samplemodel/`` directory, or ``None``
-    if the download or extraction fails.
+    Finds the folder at any depth or, failing that, inside a nested
+    ``*SampleModel*.zip``. Returns ``True`` if anything was extracted.
     """
-    sample_dir = _CACHE_DIR / "samplemodel"
+    extracted = False
+    for info in zf.infolist():
+        m = _SAMPLE_DIR_RE.match(info.filename)
+        if not m:
+            continue
+        rel = info.filename[m.end() :]
+        if not rel:
+            continue
+        target = dest / rel
+        if info.is_dir():
+            # Keep empty folders: IWFM writes into SampleModel/Results.
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info) as src, open(target, "wb") as out:
+            shutil.copyfileobj(src, out)
+        extracted = True
+    if extracted:
+        return True
+    for name in zf.namelist():
+        if _NESTED_SAMPLE_ZIP_RE.search(name):
+            with zipfile.ZipFile(io.BytesIO(zf.read(name))) as inner:
+                if _extract_sample_model(inner, dest):
+                    return True
+    return False
+
+
+def _download_and_cache_sample_model() -> Path | None:
+    """Download the IWFM release zip and cache its sample model locally.
+
+    Returns the cached ``SampleModel/`` directory (which includes the
+    official executables in ``Bin/``), or ``None`` if the download or
+    extraction fails.
+    """
+    sample_dir = _CACHE_DIR / "SampleModel"
     if sample_dir.exists() and any(sample_dir.iterdir()):
         return sample_dir
 
     _CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    zip_path = _CACHE_DIR / "iwfm-2025.0.1747.zip"
+    zip_path = _CACHE_DIR / f"iwfm-{_SAMPLE_VERSION}.zip"
 
-    # Download
     if not zip_path.exists():
         logger.info("Downloading IWFM sample model from %s ...", _IWFM_ZIP_URL)
         try:
@@ -76,26 +121,33 @@ def _download_and_cache_sample_model() -> Path | None:
                 zip_path.unlink()
             return None
 
-    # Extract only the directories we need
     try:
         with zipfile.ZipFile(zip_path) as zf:
-            members = [m for m in zf.namelist() if any(m.startswith(p) for p in _EXTRACT_PREFIXES)]
-            zf.extractall(_CACHE_DIR, members=members)
+            ok = _extract_sample_model(zf, sample_dir)
     except Exception:
         logger.warning("Failed to extract IWFM sample model zip", exc_info=True)
-        # Clean up partial extraction
-        for prefix in _EXTRACT_PREFIXES:
-            d = _CACHE_DIR / prefix.rstrip("/")
-            if d.exists():
-                shutil.rmtree(d, ignore_errors=True)
+        ok = False
+    if not ok:
+        shutil.rmtree(sample_dir, ignore_errors=True)
         return None
 
     # Clean up the zip to save disk space
     zip_path.unlink(missing_ok=True)
+    return sample_dir
 
-    if sample_dir.exists():
-        return sample_dir
-    return None
+
+def find_sample_simulation_main(sample_dir: Path) -> Path:
+    """Return the sample model's Simulation main file.
+
+    2025 and earlier ship ``Simulation_MAIN.IN``; 2026.0.1848 ships
+    ``Simulation_Monthly_MAIN.IN`` and ``Simulation_Daily_MAIN.IN`` instead.
+    """
+    sim_dir = sample_dir / "Simulation"
+    for name in ("Simulation_MAIN.IN", "Simulation_Monthly_MAIN.IN", "Simulation_Daily_MAIN.IN"):
+        candidate = sim_dir / name
+        if candidate.exists():
+            return candidate
+    return sim_dir / "Simulation_MAIN.IN"
 
 
 def _resolve_sample_model_path() -> Path:
@@ -118,9 +170,9 @@ def _resolve_sample_model_path() -> Path:
             return path
         pytest.skip(f"IWFM_SAMPLE_MODEL_DIR set but not found: {path}")
 
-    default = Path(_DEFAULT_SAMPLE_MODEL)
-    if default.exists():
-        return default
+    for default in _DEFAULT_SAMPLE_MODELS:
+        if default.exists():
+            return default
 
     downloaded = _download_and_cache_sample_model()
     if downloaded is not None:
@@ -150,6 +202,15 @@ def sample_model_path(sample_model_path_session: Path) -> Path:
     3. Auto-download from CNRA data portal (cached at ``~/.cache/pyiwfm/``)
     """
     return sample_model_path_session
+
+
+@pytest.fixture
+def sample_simulation_main(sample_model_path: Path) -> Path:
+    """Return the sample model's Simulation main file.
+
+    See :func:`find_sample_simulation_main`.
+    """
+    return find_sample_simulation_main(sample_model_path)
 
 
 @pytest.fixture
@@ -205,10 +266,13 @@ def iwfm_executables(sample_model_path_session: Path):  # noqa: ANN201
     """
     from pyiwfm.runner.executables import IWFMExecutableManager
 
-    search_paths: list[Path] = []
-    bin_sibling = sample_model_path_session.parent / "Bin"
-    if bin_sibling.exists():
-        search_paths.append(bin_sibling)
+    # Official executables matching the sample model: SampleModel/Bin
+    # (2026.0.1848 layout) or a sibling Bin/ (2025 CNRA zip layout).
+    search_paths = [
+        d
+        for d in (sample_model_path_session / "Bin", sample_model_path_session.parent / "Bin")
+        if d.exists()
+    ]
 
     mgr = IWFMExecutableManager(search_paths=search_paths)
     try:

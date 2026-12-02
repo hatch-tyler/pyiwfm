@@ -212,16 +212,21 @@ def _find_main_file(model_dir: Path, component: str) -> str:
         f"{component}.dat",
         f"{component}_Main.in",
         f"{component}_Main.dat",
+        # IWFM 2026.0.1848 sample model ships Monthly/Daily main files only.
+        f"{component}_Monthly_Main.in",
+        f"{component}_Daily_Main.in",
     ]
 
+    # Match case-insensitively so Linux finds e.g. Simulation_MAIN.IN.
+    files_by_lower = {p.name.lower(): p for p in comp_dir.iterdir() if p.is_file()}
     for pattern in patterns:
-        candidate = comp_dir / pattern
-        if candidate.exists():
+        candidate = files_by_lower.get(pattern.lower())
+        if candidate is not None:
             return str(candidate.relative_to(model_dir))
 
-    # Fall back to first .in or .dat file
+    # Fall back to first .in or .dat file (sorted for determinism)
     for ext in [".in", ".dat"]:
-        candidates = list(comp_dir.glob(f"*{ext}"))
+        candidates = sorted(p for p in files_by_lower.values() if p.suffix.lower() == ext)
         if candidates:
             return str(candidates[0].relative_to(model_dir))
 

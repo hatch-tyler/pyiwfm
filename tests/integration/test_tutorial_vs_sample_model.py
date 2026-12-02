@@ -26,11 +26,11 @@ class TestTutorialMatchesSampleModel:
     """Verify build_tutorial_model() matches the actual IWFM sample model."""
 
     @pytest.fixture(autouse=True)
-    def setup(self, sample_model_path):
+    def setup(self, sample_model_path, sample_simulation_main):
         """Load both models."""
         self.tutorial = build_tutorial_model()
         self.reference = IWFMModel.from_simulation_with_preprocessor(
-            simulation_file=sample_model_path / "Simulation" / "Simulation_MAIN.IN",
+            simulation_file=sample_simulation_main,
             preprocessor_file=sample_model_path / "Preprocessor" / "PreProcessor_MAIN.IN",
         )
 

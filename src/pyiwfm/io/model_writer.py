@@ -47,6 +47,7 @@ TS_KEY_MAPPING: dict[str, str] = {
     "lake_max_elev_ts": "lake_max_elev",
     "precipitation_ts": "precipitation",
     "et_ts": "et",
+    "kc_ts": "kc",
     "irig_frac_ts": "irig_frac",
     "rootzone_return_flow_ts": "rootzone_return_flow",
     "rootzone_reuse_ts": "rootzone_reuse",
@@ -402,7 +403,7 @@ class CompleteModelWriter:
 
         # Phase 4: Write simulation main file (references all above)
         try:
-            sim_path = self._write_simulation_main()
+            sim_path = self._write_simulation_main(result)
             result.files["simulation_main"] = sim_path
         except Exception as e:
             result.errors["simulation_main"] = str(e)
@@ -824,7 +825,7 @@ class CompleteModelWriter:
         except Exception as e:
             result.warnings.append(f"Failed to copy supply adjustment: {e}")
 
-    def _write_simulation_main(self) -> Path:
+    def _write_simulation_main(self, result: ModelWriteResult | None = None) -> Path:
         """Write the Simulation_MAIN.IN file referencing all components."""
         from pyiwfm.io.simulation.writer import (
             SimulationMainConfig,
@@ -900,6 +901,23 @@ class CompleteModelWriter:
             sim_config.kdeb = meta["debug_flag"]
         if meta.get("cache_size") is not None:
             sim_config.cache_size = meta["cache_size"]
+        if meta.get("restart_flag") is not None:
+            sim_config.restart = meta["restart_flag"]
+        if meta.get("restart_output_flag") is not None:
+            sim_config.istrt = meta["restart_output_flag"]
+
+        # Slot 12: crop/habitat coefficient file (copied with the time series)
+        if self.model.source_files.get("kc_ts"):
+            sim_config.kc_file = self.config.get_relative_path("simulation_main", "kc")
+
+        # Slot 13: transport component (IWFM 2026.0.1848+). Not yet written by
+        # pyiwfm, so the reference is dropped rather than left pointing at
+        # files that were not copied.
+        if self.model.source_files.get("transport_main") and result is not None:
+            result.warnings.append(
+                "Transport component (Simulation main slot 13) is not written yet; "
+                f"the reference to {self.model.source_files['transport_main']} was omitted"
+            )
 
         # Title lines
         title_lines = meta.get("title_lines", [])
