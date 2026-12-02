@@ -1751,6 +1751,9 @@ export interface DiagnosticsSummary {
   avg_iterations: number;
   total_timesteps: number;
   spatial_summary: Record<string, Record<string, number>>;
+  /** Steps where supply adjustment hit MXITERSP with demand unmet (IWFM fork) */
+  supply_adjustment_limit_count?: number;
+  diversions_held?: boolean;
 }
 
 export interface ConvergenceHotspot {
@@ -1990,4 +1993,222 @@ export async function compareModels(otherModelPath: string): Promise<ModelCompar
 
 export function getReportExportUrl(format = 'html'): string {
   return `${API_BASE}/export/report?format=${format}`;
+}
+
+// ===================================================================
+// IWFM 2026 features, transport, root zone parameters, supply adjustment
+// ===================================================================
+
+export interface IwfmFeature {
+  key: string;
+  label: string;
+  detected: boolean;
+  detail: string;
+  requires: string;
+}
+
+export interface IwfmFeaturesResponse {
+  features: IwfmFeature[];
+  warnings: string[];
+  minimum_iwfm: string | null;
+}
+
+export async function fetchIwfmFeatures(): Promise<IwfmFeaturesResponse> {
+  const response = await fetch(`${API_BASE}/model/iwfm-features`);
+  if (!response.ok) throw new Error(`Failed to fetch IWFM features: ${response.statusText}`);
+  return response.json();
+}
+
+export interface TransportFileInfo {
+  path: string | null;
+  name: string | null;
+  exists: boolean;
+}
+
+export interface TransportPropertySummary {
+  option: number;
+  factor: number;
+  layer_values?: number[];
+  n_nodes?: number;
+  min?: number | null;
+  max?: number | null;
+}
+
+export interface TransportSoluteSource {
+  position: [number, number];
+  z: number;
+  concentration: number;
+  flow_rate: number;
+  start: string;
+  end: string;
+}
+
+export interface TransportParticleSource {
+  position: [number, number];
+  z: number;
+  start: string;
+  end: string;
+}
+
+export interface TransportSoluteSummary {
+  solution_type: number | string;
+  dispersivity: TransportPropertySummary | null;
+  horizontal_ratio: number | null;
+  vertical_ratio: number | null;
+  initial_concentration: TransportPropertySummary | null;
+  begin_date?: string;
+  end_date?: string;
+  output_skip?: number;
+  n_parcels?: number;
+  concentration_factor?: number;
+  grid?: {
+    nx: number;
+    ny: number;
+    dx: number;
+    dy: number;
+    intended_nx: number;
+    intended_ny: number;
+  };
+  /** Closed WGS84 ring [[lng, lat], ...] */
+  domain?: [number, number][];
+  sources?: TransportSoluteSource[];
+  output?: TransportFileInfo;
+}
+
+export interface TransportParticleSummary {
+  track_type: string;
+  solution_type: number | string;
+  release_skip: number;
+  output_skip: number;
+  begin_date: string;
+  end_date: string;
+  n_particles: number;
+  domain: [number, number][];
+  sources: TransportParticleSource[];
+  output: TransportFileInfo;
+}
+
+export interface TransportSummary {
+  available: boolean;
+  main_file?: string | null;
+  coupled?: boolean;
+  coupling_option?: number;
+  velocity_file?: TransportFileInfo;
+  head_file?: TransportFileInfo;
+  velocity_factor?: number;
+  head_factor?: number;
+  porosity?: TransportPropertySummary | null;
+  warnings?: string[];
+  solute?: TransportSoluteSummary | null;
+  particle_tracking?: TransportParticleSummary | null;
+}
+
+export async function fetchTransportSummary(): Promise<TransportSummary> {
+  const response = await fetch(`${API_BASE}/transport/summary`);
+  if (!response.ok) throw new Error(`Failed to fetch transport summary: ${response.statusText}`);
+  return response.json();
+}
+
+export interface ConcentrationCell {
+  polygon: [number, number][];
+  value: number;
+  ix: number;
+  iy: number;
+}
+
+export interface ConcentrationFrame {
+  times: string[];
+  time_index: number;
+  time: string;
+  layer: number;
+  n_layers: number;
+  /** Maximum over all times for this layer (stable colour scale) */
+  max_value: number;
+  n_cells: number;
+  truncated: boolean;
+  cells: ConcentrationCell[];
+}
+
+export async function fetchTransportConcentration(
+  time = -1,
+  layer = 1,
+  minValue = 0,
+): Promise<ConcentrationFrame> {
+  const params = new URLSearchParams({
+    time: String(time),
+    layer: String(layer),
+    min_value: String(minValue),
+  });
+  const response = await fetch(`${API_BASE}/transport/concentration?${params}`);
+  if (!response.ok) throw new Error(`Failed to fetch concentrations: ${response.statusText}`);
+  return response.json();
+}
+
+export interface ParticlePath {
+  id: number;
+  path: [number, number][];
+  times: string[];
+  z: number[];
+  layers: number[];
+}
+
+export interface ParticlePathsResponse {
+  track_type: string;
+  times: string[];
+  n_particles: number;
+  particles: ParticlePath[];
+}
+
+export async function fetchTransportParticles(maxParticles = 2000): Promise<ParticlePathsResponse> {
+  const response = await fetch(`${API_BASE}/transport/particles?max_particles=${maxParticles}`);
+  if (!response.ok) throw new Error(`Failed to fetch particle paths: ${response.statusText}`);
+  return response.json();
+}
+
+export type RootZoneParamQuantity = 'initial_abstraction' | 'root_depth_scaling' | 'curve_number';
+export type RootZoneLandUse = 'nonponded' | 'ponded' | 'urban' | 'native';
+
+export interface RootZoneParameterMap {
+  quantity: RootZoneParamQuantity;
+  land_use: RootZoneLandUse;
+  index: number;
+  element_ids: number[];
+  /** Per element (same order as element_ids); null where undefined */
+  values: (number | null)[];
+  min: number | null;
+  max: number | null;
+  land_uses: RootZoneLandUse[];
+  categories: Record<string, string[]>;
+}
+
+export async function fetchRootZoneParameterMap(
+  quantity: RootZoneParamQuantity,
+  landUse: RootZoneLandUse,
+  index = 0,
+): Promise<RootZoneParameterMap> {
+  const params = new URLSearchParams({ quantity, land_use: landUse, index: String(index) });
+  const response = await fetch(`${API_BASE}/rootzone/parameter-map?${params}`);
+  if (!response.ok) throw new Error(`Failed to fetch root zone parameter map: ${response.statusText}`);
+  return response.json();
+}
+
+export interface SupplyAdjustmentLimit {
+  timestep: number;
+  date: string;
+  max_iterations: number | null;
+  shortage_locations: number | null;
+  shortage_total: number | null;
+  text: string;
+}
+
+export interface SupplyAdjustmentResponse {
+  has_diagnostics: boolean;
+  diversions_held: boolean;
+  limits: SupplyAdjustmentLimit[];
+}
+
+export async function fetchSupplyAdjustmentDiagnostics(): Promise<SupplyAdjustmentResponse> {
+  const response = await fetch(`${API_BASE}/diagnostics/supply-adjustment`);
+  if (!response.ok) throw new Error(`Failed to fetch supply adjustment diagnostics: ${response.statusText}`);
+  return response.json();
 }

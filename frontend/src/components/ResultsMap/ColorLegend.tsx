@@ -25,23 +25,35 @@ interface ColorLegendProps {
   max: number;
   label?: string;
   diverging?: boolean;
+  /** Sequential palette override (default Viridis) */
+  palette?: [number, number, number][];
+  /** Label formatter (default: 0 decimals, 1 when diverging) */
+  format?: (v: number) => string;
+  /** Value shown at the middle tick (e.g. geometric mean on a log scale) */
+  midValue?: number;
+  /** Distance from the bottom of the map in px (to stack legends) */
+  bottom?: number;
 }
 
-export function ColorLegend({ min, max, label = 'Head (ft)', diverging = false }: ColorLegendProps) {
-  const palette = diverging ? DIVERGING_COLORS : VIRIDIS_COLORS;
+export function ColorLegend({
+  min, max, label = 'Head (ft)', diverging = false,
+  palette: paletteOverride, format, midValue, bottom = 24,
+}: ColorLegendProps) {
+  const palette = diverging ? DIVERGING_COLORS : (paletteOverride ?? VIRIDIS_COLORS);
+  const fmt = format ?? ((v: number) => v.toFixed(diverging ? 1 : 0));
 
   const stops = palette.map((c, i) => {
     const pct = (i / (palette.length - 1)) * 100;
     return `rgb(${c[0]},${c[1]},${c[2]}) ${pct}%`;
   }).join(', ');
 
-  const midLabel = diverging ? '0' : ((min + max) / 2).toFixed(0);
+  const midLabel = diverging ? '0' : fmt(midValue ?? (min + max) / 2);
 
   return (
     <Box
       sx={{
         position: 'absolute',
-        bottom: 24,
+        bottom,
         left: 24,
         width: 240,
         bgcolor: 'rgba(255,255,255,0.9)',
@@ -61,9 +73,9 @@ export function ColorLegend({ min, max, label = 'Head (ft)', diverging = false }
         }}
       />
       <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 0.5 }}>
-        <Typography variant="caption">{min.toFixed(diverging ? 1 : 0)}</Typography>
+        <Typography variant="caption">{fmt(min)}</Typography>
         <Typography variant="caption">{midLabel}</Typography>
-        <Typography variant="caption">{max.toFixed(diverging ? 1 : 0)}</Typography>
+        <Typography variant="caption">{fmt(max)}</Typography>
       </Box>
     </Box>
   );

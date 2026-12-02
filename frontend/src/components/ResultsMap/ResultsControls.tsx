@@ -19,6 +19,7 @@ import IconButton from '@mui/material/IconButton';
 import Button from '@mui/material/Button';
 import ButtonGroup from '@mui/material/ButtonGroup';
 import Divider from '@mui/material/Divider';
+import Alert from '@mui/material/Alert';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import PauseIcon from '@mui/icons-material/Pause';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
@@ -35,7 +36,8 @@ import {
   getExportHeadsCsvUrl, getExportMeshGeoJsonUrl,
   fetchDrawdownRange,
 } from '../../api/client';
-import { BASEMAPS } from './mapStyles';
+import type { RootZoneParamQuantity, RootZoneLandUse } from '../../api/client';
+import { BASEMAPS, RZ_QUANTITY_LABELS } from './mapStyles';
 import { UploadWizard } from '../Observations/UploadWizard';
 
 interface ResultsControlsProps {
@@ -76,7 +78,17 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
     setSelectedBasemap,
     setSubsidenceTimestep, setSubsidenceLayer,
     setIsSubsidenceAnimating,
+    transportSummary, showTransportDomains, showTransportSources,
+    showConcentration, showParticlePaths,
+    concentrationTimeIndex, concentrationLayer, concentrationLogScale,
+    concentrationTimes, concentrationNLayers,
+    setShowTransportDomains, setShowTransportSources,
+    setShowConcentration, setShowParticlePaths,
+    setConcentrationTimeIndex, setConcentrationLayer, setConcentrationLogScale,
+    rzParamQuantity, rzParamLandUse, rzParamIndex, rzParamOptions,
+    setRzParamQuantity, setRzParamLandUse, setRzParamIndex,
   } = useViewerStore();
+  const [showTransportWarnings, setShowTransportWarnings] = useState(false);
 
   const animRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const subsAnimRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -195,6 +207,18 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
       colorOptions.push({ id: prop.id, label: prop.name });
     }
   }
+  if (rzParamOptions && rzParamOptions.land_uses.length > 0) {
+    colorOptions.push({ id: 'rootzone_param', label: 'Root Zone Parameter' });
+  }
+  const rzCategories = rzParamOptions?.categories[rzParamLandUse] ?? [];
+
+  // Transport overlay
+  const solute = transportSummary?.solute ?? null;
+  const particles = transportSummary?.particle_tracking ?? null;
+  const hasConcOutput = !!solute?.output?.exists;
+  const hasParticleOutput = !!particles?.output?.exists;
+  const transportWarnings = transportSummary?.warnings ?? [];
+  const nConcTimes = concentrationTimes.length;
 
   // Toggle cross-section tool
   const handleCrossSectionToggle = useCallback(() => {
@@ -254,6 +278,53 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
           ))}
         </Select>
       </FormControl>
+
+      {/* Root zone parameter selectors */}
+      {mapColorProperty === 'rootzone_param' && rzParamOptions && (
+        <Box sx={{ mb: 2 }}>
+          <FormControl fullWidth size="small" sx={{ mb: 1 }}>
+            <InputLabel>Parameter</InputLabel>
+            <Select
+              value={rzParamQuantity}
+              label="Parameter"
+              onChange={(e) => setRzParamQuantity(e.target.value as RootZoneParamQuantity)}
+            >
+              {Object.entries(RZ_QUANTITY_LABELS).map(([id, label]) => (
+                <MenuItem key={id} value={id}>{label}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <FormControl fullWidth size="small" sx={{ mb: 1 }}>
+            <InputLabel>Land Use</InputLabel>
+            <Select
+              value={rzParamOptions.land_uses.includes(rzParamLandUse) ? rzParamLandUse : ''}
+              label="Land Use"
+              onChange={(e) => setRzParamLandUse(e.target.value as RootZoneLandUse)}
+            >
+              {rzParamOptions.land_uses.map((lu) => (
+                <MenuItem key={lu} value={lu}>{lu}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          {rzCategories.length > 1 && (
+            <FormControl fullWidth size="small">
+              <InputLabel>Category</InputLabel>
+              <Select
+                value={rzParamIndex < rzCategories.length ? rzParamIndex : 0}
+                label="Category"
+                onChange={(e) => setRzParamIndex(e.target.value as number)}
+              >
+                {rzCategories.map((code, i) => (
+                  <MenuItem key={`${code}-${i}`} value={i}>{code}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+            Values as IWFM uses them (defaults applied); grey = not defined
+          </Typography>
+        </Box>
+      )}
 
       {/* Time Slider */}
       {hasHeads && nTimesteps > 0 && mapColorProperty === 'head' && !headDiffMode && (
@@ -538,6 +609,134 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
         control={<Checkbox size="small" checked={showTileDrainLocations} onChange={(_, c) => setShowTileDrainLocations(c)} />}
         label={<Typography variant="body2">Tile Drain Locations</Typography>}
       />
+
+      {/* Transport overlay (IWFM 2026 transport component) */}
+      {transportSummary && (
+        <>
+          <Divider sx={{ my: 1 }} />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+            Transport
+            {transportSummary.coupled !== undefined && (
+              <> ({transportSummary.coupled ? 'coupled' : 'from saved flow'})</>
+            )}
+          </Typography>
+          {transportWarnings.length > 0 && (
+            <Alert
+              severity="warning"
+              sx={{ mb: 1, py: 0, '& .MuiAlert-message': { fontSize: 12 } }}
+              action={transportWarnings.length > 1 ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => setShowTransportWarnings(!showTransportWarnings)}
+                  sx={{ fontSize: 11, minWidth: 0 }}
+                >
+                  {showTransportWarnings ? 'Less' : 'All'}
+                </Button>
+              ) : undefined}
+            >
+              {showTransportWarnings || transportWarnings.length === 1
+                ? transportWarnings.map((w, i) => <Box key={i} sx={{ mb: 0.5 }}>{w}</Box>)
+                : `${transportWarnings.length} input warnings`}
+            </Alert>
+          )}
+          {(solute?.domain || particles?.domain) && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={showTransportDomains} onChange={(_, c) => setShowTransportDomains(c)} />}
+              label={<Typography variant="body2">Domains</Typography>}
+            />
+          )}
+          {((solute?.sources?.length ?? 0) > 0 || (particles?.sources?.length ?? 0) > 0) && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={showTransportSources} onChange={(_, c) => setShowTransportSources(c)} />}
+              label={
+                <Typography variant="body2">
+                  Sources
+                  <Box component="span" sx={{ color: 'text.secondary', fontSize: 11 }}>
+                    {' '}
+                    {[
+                      solute?.sources?.length ? `${solute.sources.length} solute` : '',
+                      particles?.sources?.length ? `${particles.sources.length} particle` : '',
+                    ].filter(Boolean).join(', ')}
+                  </Box>
+                </Typography>
+              }
+            />
+          )}
+          {hasParticleOutput && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={showParticlePaths} onChange={(_, c) => setShowParticlePaths(c)} />}
+              label={<Typography variant="body2">Particle Paths ({particles?.track_type?.toLowerCase()})</Typography>}
+            />
+          )}
+          {hasConcOutput && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={showConcentration} onChange={(_, c) => setShowConcentration(c)} />}
+              label={<Typography variant="body2">Concentration</Typography>}
+            />
+          )}
+          {solute && !hasConcOutput && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+              No concentration output found{solute.output?.name ? ` (${solute.output.name})` : ''}
+            </Typography>
+          )}
+          {particles && !hasParticleOutput && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+              No particle tracking output found{particles.output?.name ? ` (${particles.output.name})` : ''}
+            </Typography>
+          )}
+          {showConcentration && hasConcOutput && (
+            <Box sx={{ pl: 1, mb: 1 }}>
+              {nConcTimes > 0 && (
+                <>
+                  <Typography variant="caption" color="text.secondary">
+                    Time: {concentrationTimes[Math.min(concentrationTimeIndex, nConcTimes - 1)]}
+                    {' '}({Math.min(concentrationTimeIndex, nConcTimes - 1) + 1} / {nConcTimes})
+                  </Typography>
+                  <Slider
+                    value={Math.min(concentrationTimeIndex, nConcTimes - 1)}
+                    min={0}
+                    max={Math.max(0, nConcTimes - 1)}
+                    step={1}
+                    onChange={(_, v) => setConcentrationTimeIndex(v as number)}
+                    size="small"
+                  />
+                </>
+              )}
+              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                <FormControl size="small" sx={{ flex: 1 }}>
+                  <InputLabel>Layer</InputLabel>
+                  <Select
+                    value={concentrationLayer}
+                    label="Layer"
+                    onChange={(e) => setConcentrationLayer(e.target.value as number)}
+                  >
+                    {Array.from({ length: Math.max(1, concentrationNLayers) }, (_, i) => i + 1).map((l) => (
+                      <MenuItem key={l} value={l}>Layer {l}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <ButtonGroup size="small">
+                  <Button
+                    variant={concentrationLogScale ? 'outlined' : 'contained'}
+                    onClick={() => setConcentrationLogScale(false)}
+                    sx={{ textTransform: 'none', fontSize: 11 }}
+                  >
+                    Linear
+                  </Button>
+                  <Button
+                    variant={concentrationLogScale ? 'contained' : 'outlined'}
+                    onClick={() => setConcentrationLogScale(true)}
+                    sx={{ textTransform: 'none', fontSize: 11 }}
+                  >
+                    Log
+                  </Button>
+                </ButtonGroup>
+              </Box>
+            </Box>
+          )}
+        </>
+      )}
 
       <Divider sx={{ my: 1 }} />
 

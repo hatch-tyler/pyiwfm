@@ -18,6 +18,7 @@ import { fetchModelSummary, fetchMeshQuality, getReportExportUrl } from '../../a
 import type { ModelSummary, MeshQualityData } from '../../api/client';
 import { useViewerStore } from '../../stores/viewerStore';
 import { ModelComparison } from './ModelComparison';
+import { IwfmFeaturesCard } from './IwfmFeaturesCard';
 
 function StatusChip({ loaded }: { loaded: boolean }) {
   return (
@@ -349,6 +350,11 @@ export function ModelOverview() {
               )}
             </CardContent>
           </Card>
+        </Grid>
+
+        {/* IWFM 2026 / fork features */}
+        <Grid item xs={12} sm={6} md={4}>
+          <IwfmFeaturesCard />
         </Grid>
       </Grid>
 

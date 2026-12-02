@@ -36,6 +36,21 @@ Added
   groundwater budget had one.
 - ``pyiwfm.io.budget.build_water_balance`` builds the model-wide flows
   between components that the viewer's Sankey diagram draws.
+- **Web viewer support for the IWFM 2026 features:**
+
+  - Overview: an "IWFM Features" card. It shows which 2026 and fork inputs
+    the model uses, the minimum IWFM build it needs
+    (``/api/model/iwfm-features``) and compatibility warnings.
+  - Results Map, transport overlay: domains, sources, a concentration
+    layer with time slider, layer selector, linear/log scale and a fixed
+    colour scale, and particle paths (``/api/transport/*``).
+  - Results Map: a "Root Zone Parameter" colouring for initial
+    abstraction, root-depth scaling and curve numbers
+    (``/api/rootzone/parameter-map``).
+  - Diagnostics: a "Supply adjustment" section listing the steps that hit
+    MXITERSP with demand unmet, and the held-diversions note.
+  - Fixed: a missing hook dependency could leave the subsidence colouring
+    stale.
 - **Plots for the IWFM 2026 features** (``pyiwfm.visualization``):
 
   - ``plot_transport_setup``: mesh, transport domains and solute/particle
