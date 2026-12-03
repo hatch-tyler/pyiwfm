@@ -32,7 +32,7 @@ from pyiwfm.templates.engine import TemplateEngine
 if TYPE_CHECKING:
     import numpy as np
 
-    from pyiwfm.components.groundwater import AppGW
+    from pyiwfm.components.groundwater import AppGW, ElementPumping, Well
     from pyiwfm.core.model import IWFMModel
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,54 @@ def _bc_node_values(bc: Any) -> list[tuple[int, float]]:
     if len(values) == 1:
         values = values * len(bc.nodes)
     return list(zip(bc.nodes, values, strict=False))
+
+
+def pumping_records(
+    gw: AppGW, metadata: dict[str, Any]
+) -> tuple[list[datetime], NDArray[np.float64]]:
+    """Times and per-record volumes of the pumping data file of a model
+    built in Python (constant rates).
+
+    Each column's value is the sum of the ``pump_rate`` (volume per day;
+    positive pumps, negative recharges) of the wells and element pumping
+    on that column; IWFM shares it out with their FRACSK / IOPTSK. IWFM
+    reads pumping as negative and recharge as positive values, as the volume
+    per data interval (``AdjustRateTypeData``), so rates are written with
+    the opposite sign and multiplied by the interval: one record per
+    simulation time step from the metadata's start to end date.
+
+    Returns
+    -------
+    times, volumes
+        ``volumes`` has shape (n_times, n_columns).
+    """
+    import numpy as np
+
+    from pyiwfm.io.streams.writer import _period_days, _simulation_step
+
+    sinks: list[Well | ElementPumping] = [*gw.wells.values(), *gw.element_pumping]
+    n_cols = max((s.pump_column for s in sinks), default=0)
+    if n_cols <= 0:
+        raise ValueError("wells and element pumping need pump_column >= 1 for a pumping file")
+    totals = np.zeros(n_cols)
+    for sink in sinks:
+        if sink.pump_column > 0:
+            totals[sink.pump_column - 1] += sink.pump_rate
+    try:
+        start = datetime.fromisoformat(str(metadata["start_date"]))
+        end = datetime.fromisoformat(str(metadata["end_date"]))
+        step = _simulation_step(metadata["time_step_length"], metadata["time_step_unit"])
+    except KeyError as exc:
+        raise ValueError(f"pumping needs the model's {exc.args[0]} in metadata") from None
+    times: list[datetime] = []
+    t = start + step
+    while t <= end:
+        times.append(t)
+        t = t + step
+    if len(times) < 2:  # the interval is taken from the first two records
+        times.append(times[-1] + step if times else start + step)
+    days = _period_days(times)
+    return times, -np.outer(days, totals)
 
 
 @dataclass
@@ -215,6 +263,12 @@ class GWComponentWriter(TemplateWriter):
                     results["well_specs"] = self.write_well_specs()
                 if gw.element_pumping:
                     results["elem_pump_specs"] = self.write_elem_pump_specs()
+                # A model built in Python has no pumping data file to copy
+                if not (getattr(self.model, "source_files", None) or {}).get("gw_pumping_ts"):
+                    try:
+                        results["ts_pumping"] = self.write_pumping_ts_from_model()
+                    except (ValueError, AttributeError) as exc:
+                        logger.warning("Pumping data file not written: %s", exc)
 
             if gw.tile_drains:
                 results["tile_drains"] = self.write_tile_drains()
@@ -884,7 +938,8 @@ class GWComponentWriter(TemplateWriter):
         return output_path
 
     def write_bc_ts_data(self) -> Path | None:
-        """Copy the BC time series data file from source if it exists."""
+        """Copy the BC time series data file from source if it exists, or
+        write it from ``gw.bc_time_series`` (a model built in Python)."""
         import shutil
 
         gw = self.model.groundwater
@@ -892,11 +947,64 @@ class GWComponentWriter(TemplateWriter):
             return None
         src = getattr(gw, "bc_ts_file", None)
         if not src or not Path(src).exists():
+            from pyiwfm.components.groundwater import BCTimeSeries
+
+            if isinstance(getattr(gw, "bc_time_series", None), BCTimeSeries):
+                return self.write_bc_ts_from_model()
             return None
         output_path = self.config.gw_dir / self.config.bound_tsd_file
         self._ensure_dir(output_path)
         shutil.copy2(str(src), str(output_path))
         logger.info(f"Copied BC time series file: {output_path}")
+        return output_path
+
+    def write_bc_ts_from_model(self) -> Path:
+        """Write ``BoundTSD.dat`` from ``gw.bc_time_series``.
+
+        Head columns are written as they are; columns used by
+        specified-flow boundary conditions are rates per day, written as
+        the volume per data interval (IWFM reads them as rate-type data).
+        """
+        import numpy as np
+
+        from pyiwfm.io.streams.writer import _period_days
+        from pyiwfm.io.timeseries.ascii import format_iwfm_timestamp
+
+        gw = self.model.groundwater
+        assert gw is not None and gw.bc_time_series is not None
+        series = gw.bc_time_series
+        values = np.array(series.values, dtype=float)
+        flow_cols = {
+            bc.ts_column
+            for bc in gw.boundary_conditions
+            if bc.bc_type == "specified_flow" and bc.ts_column > 0
+        }
+        if flow_cols:
+            days = _period_days(list(series.times))
+            for col in flow_cols:
+                if col > series.n_columns:
+                    raise ValueError(f"ts_column {col} beyond the {series.n_columns} BC columns")
+                values[:, col - 1] *= days
+
+        output_path = self.config.gw_dir / self.config.bound_tsd_file
+        self._ensure_dir(output_path)
+        lines = [
+            "C*******************************************************************************",
+            "C                  TIME SERIES BOUNDARY CONDITION DATA",
+            "C             Generated by pyiwfm",
+            "C*******************************************************************************",
+            f"     {series.n_columns:<26}/ NBTSD",
+            "     1.0                       / FACTHTS",
+            "     1.0                       / FACTQTS",
+            "     1                         / NSPHTS",
+            "     0                         / NFQHTS",
+            "                               / DSSFL",
+            "C   ITHTS              HQTS(1)  HQTS(2) ...",
+        ]
+        for t, row in zip(series.times, values, strict=True):
+            lines.append(f"    {format_iwfm_timestamp(t)}" + "".join(f"  {v:18.10g}" for v in row))
+        output_path.write_text("\n".join(lines) + "\n")
+        logger.info(f"Wrote BC time series file: {output_path}")
         return output_path
 
     def write_well_specs(self) -> Path:
@@ -998,10 +1106,25 @@ class GWComponentWriter(TemplateWriter):
         logger.info(f"Wrote elem pump spec file: {output_path}")
         return output_path
 
+    def write_pumping_ts_from_model(self) -> Path:
+        """Write the pumping data file from the rates of the model's wells
+        and element pumping (:func:`pumping_records`)."""
+        from pyiwfm.io.timeseries.ascii import format_iwfm_timestamp
+
+        gw = self.model.groundwater
+        assert gw is not None
+        times, volumes = pumping_records(gw, dict(self.model.metadata or {}))
+        return self.write_ts_pumping(
+            dates=[format_iwfm_timestamp(t) for t in times],
+            data=volumes,
+            ncol=volumes.shape[1],
+        )
+
     def write_ts_pumping(
         self,
         dates: list[str] | None = None,
         data: NDArray[np.float64] | None = None,
+        ncol: int | None = None,
     ) -> Path:
         """
         Write the pumping time series data file using IWFMTimeSeriesDataWriter.
@@ -1025,13 +1148,16 @@ class GWComponentWriter(TemplateWriter):
 
         gw = self.model.groundwater
         n_cols = 0
-        if gw is not None:
+        if ncol is not None:
+            n_cols = ncol
+        elif gw is not None:
             n_cols = len(gw.wells) + len(gw.element_pumping)
 
         ts_config = make_pumping_ts_config(
             ncol=n_cols,
             dates=dates,
             data=data,
+            data_fmt="%18.10g",
         )
 
         output_path = self.config.gw_dir / self.config.ts_pumping_file

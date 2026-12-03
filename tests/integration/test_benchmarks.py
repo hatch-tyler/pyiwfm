@@ -8,6 +8,17 @@ solution checks all three, and IWFM itself.
 * Theis (1935): constant-rate pumping from a confined aquifer.
 * Hantush & Jacob (1955): the same, from a leaky confined aquifer under an
   aquitard fed by a source bed at constant head.
+* Neuman & Witherspoon (1969) / Hantush (1967): two confined aquifers
+  coupled through an aquitard (no storage, as in IWFM), one pumped; both
+  draw down.
+* Hantush (1967): the head mound under uniform recharge over a rectangle
+  (element pumping with a negative rate, shared out by element area).
+* Ferris (1951): a sinusoidal boundary head (tide, river stage) damps and
+  lags into a confined aquifer (time-series specified head, storage).
+* Hall & Moench (1972): a step rise in stream stage spreads into the
+  aquifer through the streambed's conductance.
+* Bear & Jacob (1965): particle travel time to a well in steady radial flow
+  (IWFM particle tracking).
 * Hunt (1999): stream depletion by a well near a stream connected to the
   aquifer through a streambed of finite conductance.
 * Ogata & Banks (1961) / continuous injection: 1-D advection-dispersion of a
@@ -30,27 +41,43 @@ from pyiwfm.io.budget.reader import BudgetReader
 from pyiwfm.io.hydrograph_reader import IWFMHydrographReader
 from pyiwfm.io.model_writer import write_model
 from pyiwfm.io.timeseries.lazy import LazyNodalLoader, TimeSeriesCache
-from pyiwfm.io.transport.results import read_concentrations
+from pyiwfm.io.transport.results import read_concentrations, read_particle_paths
 from pyiwfm.runner.runner import find_iwfm_executables
 from tests.integration.analytical import (
+    ferris_from_rest,
     hantush_drawdown,
     hunt_depletion,
     injection_1d,
     ogata_banks,
+    recharge_mound_rise,
+    stream_step_loss,
+    stream_step_rise,
     terzaghi_consolidation,
     theis_drawdown,
+    two_aquifer_drawdown,
+    two_aquifer_drawdown_volume,
 )
 from tests.integration.benchmark_models import (
     HantushCase,
+    RadialTravelCase,
+    RechargeMoundCase,
     StreamDepletionCase,
+    StreamStageCase,
     TerzaghiCase,
     TheisCase,
+    TidalCase,
     TransportCase,
+    TwoAquiferCase,
     build_hantush_model,
+    build_radial_travel_model,
+    build_recharge_mound_model,
     build_stream_depletion_model,
+    build_stream_stage_model,
     build_terzaghi_model,
     build_theis_model,
+    build_tidal_model,
     build_transport_model,
+    build_two_aquifer_model,
     read_element_velocities,
     read_subsidence_hydrograph,
     read_vertical_flow,
@@ -76,6 +103,14 @@ KNOWN_IWFM_BUGS = {
         "the Darcy flux at interior nodes of a regular quad mesh (both faces on "
         "either side of a node add the full flux), and equal to it at boundary "
         "nodes; transport and the velocity outputs use them"
+    ),
+    "outflow-storage-cap": (
+        "a specified-flow outflow (and pumping) at a node is capped at the node's "
+        "storage, (head - bottom) * Sy * area (Class_LayerBC SpecifiedFlowBC_Simulate, "
+        "AppPumping ComputeRHS), every time step, even in a confined, full layer "
+        "fed by its neighbours; the cap is a volume compared with a rate per time "
+        "step, so the delivered rate falls with longer steps (a daily step on a "
+        "100 ft mesh delivers 100,000 of 1,000,000 cu.ft/day), silently for BCs"
     ),
     "subsidence-neq-thinning": (
         "v5.0 subsidence thins the representative interbed by the compaction of "
@@ -253,6 +288,389 @@ def test_hantush_storage_share(hantush_run) -> None:  # noqa: ANN001
     assert released == pytest.approx(q_hour * len(df), rel=5e-3)
 
 
+# Two aquifers (Neuman & Witherspoon 1969 without aquitard storage =
+# Hantush 1967). IWFM 2026.0.1848 and the fork: one cell from the well ~6%
+# in the pumped aquifer (point sink, as for Theis), elsewhere within 1.6%.
+TWO_AQUIFER_REL_TOL_FIRST_CELL = 0.07
+TWO_AQUIFER_REL_TOL = 0.025
+
+
+@pytest.fixture(scope="module")
+def two_aquifer_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = TwoAquiferCase()
+    model, ray = build_two_aquifer_model(case)
+    model_dir = tmp_path_factory.mktemp("two_aquifers") / "TwoAquifers"
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    return case, model, ray, model_dir
+
+
+def test_two_aquifer_drawdown(two_aquifer_run) -> None:  # noqa: ANN001
+    """Both aquifers draw down: leakage through aquitard Kv couples them."""
+    case, model, ray, model_dir = two_aquifer_run
+    heads = _heads(model_dir, n_layers=2)
+    h0 = float(model.groundwater.heads[0, 0])
+    locs = [loc for loc in model.groundwater.hydrograph_locations if loc.layer == 1]
+    radii = np.array([loc.x for loc in locs])
+
+    failures = []
+    for day in CHECK_DAYS:
+        frame = heads.get_frame(heads.times.index(case.start + timedelta(days=day)))
+        exact = two_aquifer_drawdown(
+            case.q,
+            case.upper_transmissivity,
+            case.upper_storativity,
+            case.transmissivity,
+            case.storativity,
+            case.leakance,
+            radii,
+            day,
+            pumped=2,
+        )
+        for layer in (1, 2):
+            simulated = np.array([h0 - frame[loc.node_id - 1, layer - 1] for loc in locs])
+            rel = (simulated - exact[layer - 1]) / exact[layer - 1]
+            tol = np.where(
+                radii <= ray[1] + 1e-6, TWO_AQUIFER_REL_TOL_FIRST_CELL, TWO_AQUIFER_REL_TOL
+            )
+            for r, s, e, err, tl in zip(radii, simulated, exact[layer - 1], rel, tol, strict=True):
+                if abs(err) > tl:
+                    failures.append(
+                        f"t={day} d layer {layer} r={r:g} ft: IWFM {s:.4f} ft, exact {e:.4f} ft"
+                    )
+    assert not failures, "drawdown off the two-aquifer solution:\n" + "\n".join(failures)
+
+
+def test_two_aquifer_leakage(two_aquifer_run) -> None:  # noqa: ANN001
+    """Flow through the aquitard (VerticalFlow.out) is what the upper
+    aquifer releases from storage, S1 dV1/dt (hourly means)."""
+    case, _model, _ray, model_dir = two_aquifer_run
+    down = -read_vertical_flow(model_dir)  # cu.ft per hour into layer 2
+    assert len(down) == case.days * 24
+    params = (
+        case.q,
+        case.upper_transmissivity,
+        case.upper_storativity,
+        case.transmissivity,
+        case.storativity,
+        case.leakance,
+    )
+    # First hours ~2% (the implicit first steps), from day 1 within 0.7%
+    for hour, tol in ((6, 0.03), (24, 0.01), (48, 0.01), (120, 0.01)):
+        v0 = two_aquifer_drawdown_volume(*params, (hour - 1) / 24.0)[0]
+        v1 = two_aquifer_drawdown_volume(*params, hour / 24.0)[0]
+        exact = case.upper_storativity * (v1 - v0)
+        assert down[hour - 1] == pytest.approx(exact, rel=tol), f"hour {hour}"
+    # By day 5 two thirds of the well's water leaks from the upper aquifer
+    assert down[-1] / (case.q / 24.0) == pytest.approx(0.667, abs=0.01)
+
+    df = BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe("ENTIRE MODEL AREA")
+    q_hour = case.q / 24.0
+    assert df["BOUNDARY_INFLOW"].to_numpy() == pytest.approx(-q_hour, rel=1e-6)
+    released = (df["BEGIN_STORAGE"] - df["END_STORAGE"]).to_numpy()
+    assert released == pytest.approx(q_hour, rel=1e-4)
+
+
+# Recharge mound (Hantush 1967, linear form). IWFM 2026.0.1848 and the
+# fork: within 1.3% on day 1, 0.7% on day 2, 0.3% on day 5.
+MOUND_REL_TOL = 0.02
+
+
+@pytest.fixture(scope="module")
+def mound_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = RechargeMoundCase()
+    model = build_recharge_mound_model(case)
+    model_dir = tmp_path_factory.mktemp("mound") / "RechargeMound"
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    return case, model, model_dir
+
+
+def test_recharge_mound(mound_run) -> None:  # noqa: ANN001
+    """Recharge over a rectangle (element pumping with a negative rate,
+    shared out by element area) raises the head in Hantush's mound."""
+    case, model, model_dir = mound_run
+    heads = _heads(model_dir)
+    h0 = float(model.groundwater.heads[0, 0])
+    locs = model.groundwater.hydrograph_locations
+    xs = np.array([loc.x for loc in locs])
+    ys = np.array([loc.y for loc in locs])
+
+    failures = []
+    for day in CHECK_DAYS:
+        frame = heads.get_frame(heads.times.index(case.start + timedelta(days=day)))
+        simulated = np.array([frame[loc.node_id - 1, 0] - h0 for loc in locs])
+        exact = recharge_mound_rise(
+            case.recharge,
+            case.transmissivity,
+            case.storativity,
+            case.half_x,
+            case.half_y,
+            xs,
+            ys,
+            day,
+        )
+        for x, y, s, e in zip(xs, ys, simulated, exact, strict=True):
+            if abs(s - e) > MOUND_REL_TOL * e:
+                failures.append(f"t={day} d ({x:g}, {y:g}): IWFM {s:.4f} ft, exact {e:.4f} ft")
+    assert not failures, "head rise off the recharge mound:\n" + "\n".join(failures)
+
+
+def test_recharge_mound_budget(mound_run) -> None:  # noqa: ANN001
+    """All of the recharge reaches the aquifer, every hour, and is stored."""
+    case, _model, model_dir = mound_run
+    df = BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe("ENTIRE MODEL AREA")
+    hourly = case.recharge_rate / 24.0
+    assert df["RECHARGE"].to_numpy() == pytest.approx(hourly, rel=1e-6)
+    assert np.all(df["PUMPING"].to_numpy() == 0.0)
+    stored = (df["END_STORAGE"] - df["BEGIN_STORAGE"]).sum()
+    assert stored == pytest.approx(hourly * len(df), rel=1e-3)
+
+
+# Ferris (1951) tidal boundary, from rest. IWFM's implicit time stepping
+# damps the wave and shortens its lag at first order in the step: amplitude
+# 10% low at 1000 ft with 24 steps per period, 2.9% with 96, 1.1% with 288
+# (IWFM 2026.0.1848 and the fork alike). The benchmark uses 5-minute steps.
+TIDAL_ABS_TOL = 0.006  # ft, for a 1 ft boundary amplitude
+TIDAL_AMP_REL_TOL = 0.025
+TIDAL_LAG_TOL_HOURS = 0.15
+
+
+@pytest.fixture(scope="module")
+def tidal_runs(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    """The tidal model with 15- and 5-minute steps."""
+    runs = {}
+    for steps_per_hour in (4, 12):
+        case = TidalCase(steps_per_hour=steps_per_hour)
+        model = build_tidal_model(case)
+        model_dir = tmp_path_factory.mktemp(f"tidal{steps_per_hour}") / "Tidal"
+        result = write_model(model, model_dir)
+        assert not result.errors, result.errors
+        set_benchmark_gw_outputs(model_dir)
+        run_model(model_dir, benchmark_executables)
+        runs[steps_per_hour] = (case, model, model_dir)
+    return runs
+
+
+def _tidal_series(case, model, model_dir):  # noqa: ANN001, ANN202
+    """Times (days), simulated and exact head changes per hydrograph."""
+    hyd = IWFMHydrographReader(model_dir / "Results" / "GWHyd.out")
+    assert hyd.n_timesteps == case.days * 24 * case.steps_per_hour + 1
+    h0 = float(model.groundwater.heads[0, 0])
+    t_days = np.arange(hyd.n_timesteps) / (24.0 * case.steps_per_hour)
+    out = []
+    for col, loc in enumerate(model.groundwater.hydrograph_locations):
+        simulated = np.array(hyd.get_time_series(col)[1]) - h0
+        exact = np.array(
+            [
+                ferris_from_rest(
+                    case.amplitude, case.period, case.transmissivity, case.storativity, loc.x, t
+                )
+                for t in t_days
+            ]
+        )
+        out.append((loc.x, simulated, exact))
+    return t_days, out
+
+
+def _amplitude_and_lag(t_days, series, period):  # noqa: ANN001, ANN202
+    """Amplitude and lag (hours) of a sine fitted over the last period."""
+    last = t_days >= t_days[-1] - period
+    w = 2.0 * math.pi / period
+    design = np.column_stack(
+        [np.sin(w * t_days[last]), np.cos(w * t_days[last]), np.ones(int(last.sum()))]
+    )
+    c, *_ = np.linalg.lstsq(design, series[last], rcond=None)
+    return math.hypot(c[0], c[1]), -math.atan2(c[1], c[0]) / w * 24.0
+
+
+def test_tidal_head(tidal_runs) -> None:  # noqa: ANN001
+    """A sinusoidal specified head (BC time series) damps and lags into the
+    aquifer as Ferris's solution says, at every step from rest."""
+    case, model, model_dir = tidal_runs[12]
+    t_days, series = _tidal_series(case, model, model_dir)
+    failures = []
+    for x, simulated, exact in series:
+        err = float(np.max(np.abs(simulated - exact)))
+        if err > TIDAL_ABS_TOL:
+            failures.append(f"x={x:g} ft: max |IWFM - exact| = {err:.4f} ft")
+        amp_s, lag_s = _amplitude_and_lag(t_days, simulated, case.period)
+        amp_e, lag_e = _amplitude_and_lag(t_days, exact, case.period)
+        if abs(amp_s - amp_e) > TIDAL_AMP_REL_TOL * amp_e:
+            failures.append(f"x={x:g} ft: amplitude {amp_s:.4f} ft, exact {amp_e:.4f} ft")
+        if abs(lag_s - lag_e) > TIDAL_LAG_TOL_HOURS:
+            failures.append(f"x={x:g} ft: lag {lag_s:.2f} h, exact {lag_e:.2f} h")
+    assert not failures, "off Ferris's solution:\n" + "\n".join(failures)
+
+
+def test_tidal_error_falls_with_the_time_step(tidal_runs) -> None:  # noqa: ANN001
+    """The damping error is the time stepping's: a third of the step, at
+    most half the amplitude error (first order: ~a third)."""
+    errors = {}
+    for steps_per_hour, (case, model, model_dir) in tidal_runs.items():
+        t_days, series = _tidal_series(case, model, model_dir)
+        x, simulated, exact = next(s for s in series if s[0] == 1000.0)
+        amp_s, _ = _amplitude_and_lag(t_days, simulated, case.period)
+        amp_e, _ = _amplitude_and_lag(t_days, exact, case.period)
+        errors[steps_per_hour] = abs(amp_s / amp_e - 1.0)
+    assert errors[12] < 0.5 * errors[4], errors
+
+
+# Hall & Moench (1972) step in stream stage. IWFM 2026.0.1848 and the fork:
+# heads within 0.004 ft of a 1 ft rise (GWHyd.out has 3 decimals); the
+# stream's loss to the aquifer within 0.4% from hour 6 (hour 1: -3.9%, the
+# implicit first step).
+STAGE_ABS_TOL = 0.006  # ft
+STAGE_LOSS_REL_TOL = 0.01
+
+
+@pytest.fixture(scope="module")
+def stream_stage_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = StreamStageCase()
+    model = build_stream_stage_model(case)
+    model_dir = tmp_path_factory.mktemp("stream_stage") / "StreamStage"
+    result = write_model(model, model_dir, stream_version="4.0")
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    return case, model, model_dir
+
+
+def test_stream_stage_step_heads(stream_stage_run) -> None:  # noqa: ANN001
+    """A step rise in stream stage spreads into the aquifer through the
+    streambed's conductance (Hall & Moench / Carslaw & Jaeger)."""
+    case, model, model_dir = stream_stage_run
+    h0 = float(model.groundwater.heads[0, 0])
+    hyd = IWFMHydrographReader(model_dir / "Results" / "GWHyd.out")
+    assert hyd.n_timesteps == case.days * 24 + 1
+    failures = []
+    for col, loc in enumerate(model.groundwater.hydrograph_locations):
+        series = np.array(hyd.get_time_series(col)[1]) - h0
+        for day in CHECK_DAYS:
+            simulated = series[day * 24]
+            exact = stream_step_rise(
+                case.rise,
+                case.transmissivity,
+                case.storativity,
+                case.streambed_conductance,
+                [loc.x],
+                day,
+            )[0]
+            if abs(simulated - exact) > STAGE_ABS_TOL:
+                failures.append(
+                    f"t={day} d x={loc.x:g} ft: IWFM {simulated:.4f}, exact {exact:.4f}"
+                )
+    assert not failures, "head rise off Hall & Moench:\n" + "\n".join(failures)
+
+
+def test_stream_stage_step_loss(stream_stage_run) -> None:  # noqa: ANN001
+    """The stream's hourly loss to the aquifer (GAIN_FROM_STRM) is
+    C (H - s(0, t)) = C H erfcx(h sqrt(nu t)) over the strip's width."""
+    case, _model, model_dir = stream_stage_run
+    df = BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe("ENTIRE MODEL AREA")
+    gain = df["GAIN_FROM_STRM"].to_numpy()  # cu.ft per hour
+    for hour in (6, 24, 48, 120):
+        ts = np.linspace((hour - 1) / 24.0, hour / 24.0, 41)
+        rate = np.array(
+            [
+                stream_step_loss(
+                    case.rise,
+                    case.transmissivity,
+                    case.storativity,
+                    case.streambed_conductance,
+                    t,
+                )
+                for t in ts
+            ]
+        )
+        exact = float(np.sum(0.5 * (rate[1:] + rate[:-1]) * np.diff(ts))) * case.spacing
+        assert gain[hour - 1] == pytest.approx(exact, rel=STAGE_LOSS_REL_TOL), f"hour {hour}"
+    # The water the stream loses is stored in the aquifer
+    stored = (df["END_STORAGE"] - df["BEGIN_STORAGE"]).sum()
+    assert stored == pytest.approx(gain.sum(), rel=1e-4)
+
+
+# Radial travel time to a well (Bear & Jacob 1965). IWFM's particles travel
+# at twice the pore velocity (r^2 = r0^2 - 2 Q t / (pi B n) to within 1 ft,
+# official and fork): the nodal-velocity bug.
+RADIAL_REL_TOL = 0.05
+RADIAL_MIN_RADIUS = 300.0  # ft; closer, the FE velocity varies within a cell
+
+
+@pytest.fixture(scope="module")
+def radial_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = RadialTravelCase()
+    model_dir = tmp_path_factory.mktemp("radial") / "RadialTravel"
+    model = build_radial_travel_model(case, model_dir)
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    return case, model_dir
+
+
+def test_radial_flow_is_steady_and_full(radial_run) -> None:  # noqa: ANN001
+    """The flow field the particles follow: the well delivers its full rate
+    (below IWFM's outflow cap) and storage does not change."""
+    case, model_dir = radial_run
+    df = BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe("ENTIRE MODEL AREA")
+    late = df.iloc[24:]
+    assert np.abs(late["END_STORAGE"] - late["BEGIN_STORAGE"]).max() < 1e-3 * case.q / 24.0
+    assert np.abs(late["BOUNDARY_INFLOW"]).max() < 1e-3 * case.q / 24.0  # edges = well
+
+
+@known_iwfm_bug("nodal-velocity")
+def test_radial_travel_time(radial_run) -> None:  # noqa: ANN001
+    """Particles drawn to the well by steady radial flow: from r0, after t
+    days r^2 = r0^2 - Q t / (pi B n) (exact particle tracking check)."""
+    case, model_dir = radial_run
+    paths = read_particle_paths(model_dir / "Results" / "ParticlePaths.out")
+    times = list(dict.fromkeys(paths["time"]))
+    assert len(times) == case.days
+    failures = []
+    for day, stamp in enumerate(times, start=1):
+        exact = case.radius(day)
+        if exact < RADIAL_MIN_RADIUS:
+            break
+        at = paths[paths["time"] == stamp]
+        assert len(at) == case.n_particles
+        radius = float(np.hypot(at["x"], at["y"]).mean())
+        if abs(radius - exact) > RADIAL_REL_TOL * exact:
+            failures.append(f"day {day}: IWFM r = {radius:.1f} ft, exact {exact:.1f} ft")
+    assert not failures, "particles off the radial travel time:\n" + "\n".join(failures)
+
+
+@pytest.fixture(scope="module")
+def outflow_cap_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    """A confined well asking twice the cap (100 ft x Sy 0.1 x 10,000 ft^2 =
+    100,000 cu.ft per daily step)."""
+    case = TheisCase(kh=100.0, q=200_000.0, days=2)
+    model, _ray = build_theis_model(case)
+    model.metadata["time_step_unit"] = "DAY"
+    model_dir = tmp_path_factory.mktemp("outflow_cap") / "OutflowCap"
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    return case, model, model_dir
+
+
+@known_iwfm_bug("outflow-storage-cap")
+def test_confined_well_delivers_its_rate(outflow_cap_run) -> None:  # noqa: ANN001
+    """A specified outflow from a confined, full node fed by its neighbours
+    is not limited by the node's storage."""
+    case, model, model_dir = outflow_cap_run
+    heads = _heads(model_dir)
+    top = float(model.stratigraphy.top_elev[0, 0])
+    assert heads.get_frame(heads.n_frames - 1).min() > top  # confined throughout
+    df = BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe("ENTIRE MODEL AREA")
+    assert -df["BOUNDARY_INFLOW"].to_numpy() == pytest.approx(case.q, rel=1e-3)
+
+
 # Hunt (1999): depletion as a fraction of pumping, hourly means. After the
 # first few hours (the implicit first step overshoots) IWFM is within 0.002.
 DEPLETION_ABS_TOL = 0.005
@@ -339,8 +757,10 @@ def transport_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN
 
 
 def _profile(case: TransportCase, conc, ti: int):  # noqa: ANN001, ANN202
-    """Row-averaged layer-1 concentration and cell-centre distance from the source."""
-    xc = np.sort(np.unique(conc.x)) - case.cell / 2 - case.source_x
+    """Row-averaged layer-1 concentration and cell-centre distance from the
+    source. Centres from the cell index (the transport domain starts at
+    x = 0): IWFM 2026.0.1848 writes cell corners, the fork cell centres."""
+    xc = (np.arange(1, conc.nx + 1) - 0.5) * case.cell - case.source_x
     return xc, np.nanmean(conc.grid(ti)[0], axis=0)
 
 

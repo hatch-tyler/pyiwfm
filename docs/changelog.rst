@@ -12,6 +12,35 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 Added
 ~~~~~
 
+- **Five more verification benchmarks** (``pytest -m verification``), run
+  against IWFM 2026.0.1848 and the IWFM fork (56b83ef):
+
+  - Neuman & Witherspoon (1969) / Hantush (1967): two confined aquifers
+    coupled through an aquitard, one pumped; drawdown in both and the
+    leakage through the aquitard.
+  - Hantush (1967): the head mound under recharge over a rectangle.
+  - Ferris (1951): a sinusoidal boundary head damps and lags into the
+    aquifer (from rest; IWFM's time stepping damps it at first order in
+    the step, so the benchmark uses 5-minute steps).
+  - Hall & Moench (1972): a step rise in stream stage through a streambed
+    of finite conductance; heads and the stream's loss.
+  - Bear & Jacob (1965): particle travel time to a well in steady radial
+    flow. IWFM's particles travel twice as fast (the known nodal-velocity
+    bug, strict xfail).
+
+  All but the last agree with the analytical solutions on both builds.
+  The analytical solutions (``tests/integration/analytical.py``: K0 to
+  ~1e-15, Stehfest inversion, the two-aquifer modes in closed form) have
+  their own fast tests (``tests/unit/test_benchmark_analytical.py``).
+- **Pumping and time-series boundary conditions from Python.** A model
+  built in Python had no pumping data file (``TSPumping.dat``) and no BC
+  time-series file (``BoundTSD.dat``): both were only copied from a
+  source model. Wells and element pumping now get a pumping file from
+  their ``pump_rate`` and ``pump_column`` (constant rates; pumping
+  positive, recharge negative; ``pumping_records``), and
+  ``AppGW.bc_time_series`` (``BCTimeSeries``: heads, or flow rates per
+  day) is written as ``BoundTSD.dat``. Rates are written as volumes per
+  data interval, as IWFM reads them.
 - **IWFM2OBS input of the IWFM fork** (integrated-water-flow-model
   2026.0.1848.rev, commit d36a63f):
 
@@ -242,6 +271,17 @@ Fixed
   written with ``\`` on every OS (``io.ascii.writer.to_iwfm_path``); on
   Windows nothing changes except that ``write_file_reference`` and the
   ``iwfm_path`` filter no longer turn ``\`` into ``/``.
+- **Concentration output of the IWFM fork.** The fork (56b83ef) labels
+  the transport grid's x index ``COLUMN`` (2026.0.1848: ``ROW``) and writes
+  cell centres instead of corners; ``read_concentrations`` read its grid
+  transposed. Grid indices now come from the coordinates.
+- **IWFM bug found by the benchmarks** (``KNOWN_IWFM_BUGS``,
+  ``outflow-storage-cap``): IWFM caps a specified outflow, and pumping, at
+  a node to the node's storage, (head - bottom) x Sy x area, every time
+  step, even in a confined, full layer that its neighbours resupply. The
+  delivered rate then depends on the step length and on Sy (a well on a
+  100 ft mesh with daily steps delivers 100,000 of 1,000,000 cu.ft/day),
+  silently for boundary conditions. Official 2026.0.1848 and the fork.
 - **A run failed when IWFM printed non-UTF-8 text.** The runner decoded
   the executables' screen output as UTF-8 (Linux) or cp1252 (Windows), and
   IWFM's Windows opening banner is CP437 box drawing, so a run of an IWFM

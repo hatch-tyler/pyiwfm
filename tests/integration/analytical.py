@@ -205,3 +205,277 @@ def terzaghi_consolidation(time_factor: ArrayLike, n_terms: int = 200) -> NDArra
     early = tv < 0.01
     u[early] = 2.0 * np.sqrt(tv[early] / math.pi)
     return u
+
+
+# ---------------------------------------------------------------------------
+# K0 and numerical Laplace inversion, for the Laplace-domain solutions below.
+# Stehfest's weights reach ~1e6, so the transform must be accurate to ~1e-13:
+# polynomial approximations of K0 (A&S 9.8, |error| ~ 1e-7) are not enough.
+# ---------------------------------------------------------------------------
+
+
+def bessel_k0(x: float) -> float:
+    """Modified Bessel function K0(x), x > 0, to ~1e-15 relative.
+
+    ``K0(x) = integral_0^inf exp(-x cosh t) dt``; the trapezoid rule
+    converges geometrically for this analytic, double-exponentially decaying
+    integrand.
+    """
+    if x <= 0.0:
+        raise ValueError("K0 is defined for x > 0")
+    if x > 700.0:
+        return 0.0
+    t_max = math.acosh(max(745.0 / x, 1.0)) + 1.0
+    h = 0.05
+    t = np.arange(0.0, t_max + h, h)
+    f = np.exp(-x * np.cosh(t))
+    return float(h * (0.5 * f[0] + f[1:].sum()))
+
+
+def _stehfest_weights(n: int) -> list[float]:
+    half = n // 2
+    weights = []
+    for i in range(1, n + 1):
+        total = 0.0
+        for k in range((i + 1) // 2, min(i, half) + 1):
+            total += (
+                k**half
+                * math.factorial(2 * k)
+                / (
+                    math.factorial(half - k)
+                    * math.factorial(k)
+                    * math.factorial(k - 1)
+                    * math.factorial(i - k)
+                    * math.factorial(2 * k - i)
+                )
+            )
+        weights.append((-1) ** (i + half) * total)
+    return weights
+
+
+def stehfest_inverse(transform, t: float, n: int = 16) -> float:  # noqa: ANN001
+    """Value at time *t* > 0 of the function whose Laplace transform is
+    ``transform(p)`` (Gaver-Stehfest, *n* even). Accurate to ~1e-6 for the
+    smooth, monotone responses of diffusion problems."""
+    ln2_t = math.log(2.0) / t
+    return ln2_t * sum(
+        w * transform(i * ln2_t) for i, w in enumerate(_stehfest_weights(n), start=1)
+    )
+
+
+def _two_aquifer_modes(
+    p: float, q: float, t1: float, s1: float, t2: float, s2: float, leakance: float, pumped: int
+) -> tuple[tuple[float, float], NDArray[np.float64], NDArray[np.float64]]:
+    """Laplace-domain modes of the two-aquifer problem at parameter *p*:
+    eigenvalues ``lam``, eigenvectors (columns of ``vec``) and coefficients,
+    ``s_bar(r) = vec @ (coef * K0(r sqrt(lam)))``.
+
+    The eigen-system of ``A = [[a, b], [c, d]]`` is computed in closed form:
+    Stehfest needs the transform to ~1e-15 and LAPACK's ``eig`` loses digits.
+    """
+    a = (s1 * p + leakance) / t1
+    b = -leakance / t1
+    c = -leakance / t2
+    d = (s2 * p + leakance) / t2
+    disc = math.sqrt(0.25 * (a - d) ** 2 + b * c)
+    lam_big = 0.5 * (a + d) + disc
+    lam_small = (a * d - b * c) / lam_big  # no cancellation
+    cols = []
+    for lam in (lam_big, lam_small):
+        # (b, lam - a) and (lam - d, c) are both eigenvectors; take the
+        # better conditioned one
+        if abs(lam - a) + abs(b) >= abs(lam - d) + abs(c):
+            cols.append((b, lam - a))
+        else:
+            cols.append((lam - d, c))
+    vec = np.array(cols).T
+    # Near the well s = sum_k a_k v_k K0(r sqrt(lam_k)) ~ -ln r sum_k a_k v_k:
+    # flux 2 pi T_i sum_k a_k v_ik = q / p into the pumped aquifer, 0 into
+    # the other
+    rhs = np.zeros(2)
+    rhs[pumped - 1] = q / (p * 2.0 * math.pi * (t1, t2)[pumped - 1])
+    return (lam_big, lam_small), vec, np.linalg.solve(vec, rhs)
+
+
+def two_aquifer_drawdown(
+    q: float,
+    t1: float,
+    s1: float,
+    t2: float,
+    s2: float,
+    leakance: float,
+    r: ArrayLike,
+    t: float,
+    pumped: int = 2,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Drawdown in two confined aquifers coupled through an aquitard without
+    storage, one of them pumped at a constant rate (Hantush 1967; Neuman &
+    Witherspoon 1969 with no aquitard storage).
+
+    ``T_i lap(s_i) = S_i ds_i/dt + c (s_i - s_j)`` (+ the well in the pumped
+    aquifer), ``c = K' / b'`` the aquitard's leakance. In the Laplace domain
+    ``lap(s) = A s`` with ``A`` 2x2; on its eigenvectors the solution is a
+    sum of ``K0(r sqrt(lambda))``, fitted to the well flux, and inverted
+    with Stehfest. ``pumped`` is 1 or 2. Returns ``(s1, s2)`` at radii *r*.
+    """
+    radii = np.atleast_1d(np.asarray(r, dtype=float))
+
+    def transform(p: float, radius: float, layer: int) -> float:
+        lam, vec, coef = _two_aquifer_modes(p, q, t1, s1, t2, s2, leakance, pumped)
+        k0 = np.array([bessel_k0(radius * math.sqrt(lk)) for lk in lam])
+        return float((vec @ (coef * k0))[layer])
+
+    out1 = [stehfest_inverse(lambda p, rr=rr: transform(p, rr, 0), t) for rr in radii]
+    out2 = [stehfest_inverse(lambda p, rr=rr: transform(p, rr, 1), t) for rr in radii]
+    return np.array(out1), np.array(out2)
+
+
+def two_aquifer_drawdown_volume(
+    q: float,
+    t1: float,
+    s1: float,
+    t2: float,
+    s2: float,
+    leakance: float,
+    t: float,
+    pumped: int = 2,
+) -> tuple[float, float]:
+    """Volume of the drawdown cone of each aquifer, ``V_i = integral s_i dA``,
+    for :func:`two_aquifer_drawdown`. Water released from storage is
+    ``S_i V_i``, so ``S1 V1 + S2 V2 = q t``; with the well in aquifer 2,
+    ``S1 V1`` is what has leaked through the aquitard by time *t*
+    (``integral K0(r sqrt(lam)) 2 pi r dr = 2 pi / lam``)."""
+
+    def transform(p: float, layer: int) -> float:
+        lam, vec, coef = _two_aquifer_modes(p, q, t1, s1, t2, s2, leakance, pumped)
+        return float((vec @ (coef * 2.0 * math.pi / np.array(lam)))[layer])
+
+    return (
+        stehfest_inverse(lambda p: transform(p, 0), t),
+        stehfest_inverse(lambda p: transform(p, 1), t),
+    )
+
+
+def recharge_mound_rise(
+    w: float,
+    transmissivity: float,
+    storativity: float,
+    half_x: float,
+    half_y: float,
+    x: ArrayLike,
+    y: ArrayLike,
+    t: float,
+    n: int = 400,
+) -> NDArray[np.float64]:
+    """Head rise under uniform recharge *w* (length per time) over the
+    rectangle ``|x| < half_x, |y| < half_y`` of a confined aquifer
+    (Hantush 1967, the linear form; exact for constant T and S):
+
+    ``dh = w / (4 S) integral_0^t F(x, half_x, tau) F(y, half_y, tau) dtau``,
+    ``F(x, a, tau) = erf((a + x) / sqrt(4 nu tau)) + erf((a - x) / sqrt(4 nu tau))``,
+    ``nu = T / S``. Gauss-Legendre in ``sqrt(tau)`` (``dtau = 2 u du``).
+    """
+    xs = np.atleast_1d(np.asarray(x, dtype=float))
+    ys = np.atleast_1d(np.asarray(y, dtype=float))
+    nu = transmissivity / storativity
+    nodes, weights = np.polynomial.legendre.leggauss(n)
+    u = 0.5 * math.sqrt(t) * (nodes + 1.0)  # sqrt(tau) in (0, sqrt(t))
+    wu = 0.5 * math.sqrt(t) * weights * 2.0 * u  # dtau = 2 u du
+    scale = np.sqrt(4.0 * nu) * u
+    erf = np.vectorize(math.erf)
+    out = []
+    for xx, yy in zip(
+        np.broadcast_to(xs, np.broadcast(xs, ys).shape),
+        np.broadcast_to(ys, np.broadcast(xs, ys).shape),
+        strict=True,
+    ):
+        fx = erf((half_x + xx) / scale) + erf((half_x - xx) / scale)
+        fy = erf((half_y + yy) / scale) + erf((half_y - yy) / scale)
+        out.append(w / (4.0 * storativity) * float(np.sum(wu * fx * fy)))
+    return np.array(out)
+
+
+def ferris_periodic(
+    amplitude: float,
+    period: float,
+    transmissivity: float,
+    storativity: float,
+    x: ArrayLike,
+    t: ArrayLike,
+) -> NDArray[np.float64]:
+    """Ferris (1951): head in a semi-infinite confined aquifer whose
+    boundary head is ``amplitude * sin(2 pi t / period)``, once periodic:
+    ``h = A exp(-a x) sin(2 pi t / period - a x)``, ``a = sqrt(pi S / (period T))``.
+    Amplitude damps as ``exp(-a x)``; the lag is ``a x period / (2 pi)``."""
+    a = math.sqrt(math.pi * storativity / (period * transmissivity))
+    xs = np.asarray(x, dtype=float)
+    ts = np.asarray(t, dtype=float)
+    return amplitude * np.exp(-a * xs) * np.sin(2.0 * math.pi * ts / period - a * xs)
+
+
+def ferris_from_rest(
+    amplitude: float,
+    period: float,
+    transmissivity: float,
+    storativity: float,
+    x: float,
+    t: float,
+    points_per_period: int = 400,
+) -> float:
+    """Head at *x* > 0 and time *t* when the boundary head of a
+    semi-infinite confined aquifer at rest follows ``A sin(2 pi t / period)``
+    from ``t = 0`` (Duhamel): ``h = integral_0^t f'(t - s) erfc(x / sqrt(4 nu s)) ds``,
+    ``nu = T / S``. Tends to :func:`ferris_periodic`."""
+    if t <= 0.0:
+        return 0.0
+    omega = 2.0 * math.pi / period
+    nu = transmissivity / storativity
+    n = max(int(points_per_period * t / period), 200)
+    n += n % 2  # Simpson: even number of intervals
+    s = np.linspace(0.0, t, n + 1)
+    with np.errstate(divide="ignore"):
+        arg = np.where(s > 0.0, x / np.sqrt(4.0 * nu * np.where(s > 0.0, s, 1.0)), np.inf)
+    erfc = np.array([math.erfc(v) if np.isfinite(v) else 0.0 for v in arg])
+    f = amplitude * omega * np.cos(omega * (t - s)) * erfc
+    h = t / n
+    return float(h / 3.0 * (f[0] + f[-1] + 4.0 * f[1:-1:2].sum() + 2.0 * f[2:-1:2].sum()))
+
+
+def stream_step_rise(
+    rise: float,
+    transmissivity: float,
+    storativity: float,
+    conductance: float,
+    x: ArrayLike,
+    t: float,
+) -> NDArray[np.float64]:
+    """Hall & Moench (1972): head rise at distance *x* from a stream whose
+    stage rises by *rise* at ``t = 0``, in a semi-infinite confined aquifer
+    connected to it through a streambed of *conductance* per unit length
+    (``K' w / b'``; Carslaw & Jaeger's radiation boundary):
+
+    ``s / H = erfc(u) - exp(h x + h^2 nu t) erfc(u + h sqrt(nu t))``,
+    ``u = x / (2 sqrt(nu t))``, ``h = conductance / T``, ``nu = T / S``;
+    the second term is ``exp(-u^2) erfcx(u + h sqrt(nu t))``.
+    A perfect streambed (``h -> inf``) gives ``erfc(u)``.
+    """
+    xs = np.atleast_1d(np.asarray(x, dtype=float))
+    nu = transmissivity / storativity
+    root = math.sqrt(nu * t)
+    h = conductance / transmissivity
+    out = []
+    for xx in xs:
+        u = xx / (2.0 * root)
+        out.append(rise * (math.erfc(u) - math.exp(-u * u) * erfcx(u + h * root)))
+    return np.array(out)
+
+
+def stream_step_loss(
+    rise: float, transmissivity: float, storativity: float, conductance: float, t: float
+) -> float:
+    """Flow from the stream into the aquifer per unit stream length after
+    the stage rise of :func:`stream_step_rise`: ``C (H - s(0, t)) =
+    C H erfcx(h sqrt(nu t))`` (one-sided: aquifer on one bank only)."""
+    nu = transmissivity / storativity
+    h = conductance / transmissivity
+    return conductance * rise * erfcx(h * math.sqrt(nu * t))

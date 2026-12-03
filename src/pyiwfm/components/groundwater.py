@@ -408,6 +408,43 @@ class HydrographLocation:
 
 
 @dataclass
+class BCTimeSeries:
+    """Time-series boundary condition data of a model built in Python
+    (written as the BC time-series data file, ``BoundTSD.dat``).
+
+    A boundary condition uses column ``k`` of ``values`` when its
+    ``ts_column`` is ``k`` (1-based). Columns used by specified-head (or
+    general-head) boundary conditions hold heads; columns used by
+    specified-flow boundary conditions hold rates per day (negative out of
+    the aquifer), which the writer turns into volumes per data interval as
+    IWFM reads them.
+
+    Attributes:
+        times: Time stamp of each record: the end of the interval it covers
+        values: Array of shape (n_times, n_columns)
+    """
+
+    times: list[Any]
+    values: NDArray[np.float64]
+
+    def __post_init__(self) -> None:
+        self.values = np.atleast_2d(np.asarray(self.values, dtype=float))
+        if self.values.shape[0] != len(self.times):
+            if self.values.shape[1] == len(self.times) and self.values.shape[0] == 1:
+                self.values = self.values.T
+            else:
+                raise ComponentError(
+                    f"BCTimeSeries: {len(self.times)} times but values of shape {self.values.shape}"
+                )
+        if len(self.times) < 2:
+            raise ComponentError("BCTimeSeries needs at least two records")
+
+    @property
+    def n_columns(self) -> int:
+        return int(self.values.shape[1])
+
+
+@dataclass
 class AppGW(BaseComponent):
     """
     Groundwater application component.
@@ -451,6 +488,9 @@ class AppGW(BaseComponent):
     # Time series file paths for lazy loading
     pumping_ts_file: Any = field(default=None, repr=False)
     bc_ts_file: Any = field(default=None, repr=False)
+    # Time-series BC data of a model built in Python (used when there is no
+    # bc_ts_file to copy)
+    bc_time_series: BCTimeSeries | None = field(default=None, repr=False)
     # Boundary node flow output (NOUTB section in BC_MAIN)
     n_bc_output_nodes: int = 0
     bc_output_file: str = ""

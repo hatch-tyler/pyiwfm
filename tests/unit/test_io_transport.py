@@ -371,7 +371,10 @@ class TestQuirks:
 # ---------------------------------------------------------------------------
 
 
-def _conc_file(path: Path) -> None:
+def _conc_file(path: Path, fork_layout: bool = False) -> None:
+    """Concentration output of 2 x-points, 1 y-point, 2 layers. IWFM
+    2026.0.1848 labels the x index ROW; the fork (56b83ef) labels it COLUMN
+    and writes cell centres instead of corners."""
     dash = "C" + "-" * 100
     title = (
         f"{dash}\nC                 CONCENTRATIONS AT SOLUTE TRANSPORT GRIDS\n"
@@ -379,12 +382,14 @@ def _conc_file(path: Path) -> None:
         f"{dash}\n"
     )
     # 2 x-points, 1 y-point, 2 layers: columns run layer, ix, iy
+    xs = ["50.00", "150.00"] * 2 if fork_layout else ["100.00", "200.00"] * 2
+    x_index, y_index = ["1", "2", "1", "2"], ["1", "1", "1", "1"]
     hdr = [
-        ("  XCOORD", ["100.00", "200.00", "100.00", "200.00"]),
-        ("  YCOORD", ["50.00"] * 4),
+        ("  XCOORD", xs),
+        ("  YCOORD", ["25.00" if fork_layout else "50.00"] * 4),
         ("  ZCOORD", ["10.00", "10.00", "-5.00", "-5.00"]),
-        ("  ROW", ["1", "2", "1", "2"]),
-        ("  COLUMN", ["1", "1", "1", "1"]),
+        ("  ROW", y_index if fork_layout else x_index),
+        ("  COLUMN", x_index if fork_layout else y_index),
         ("  LAYER", ["1", "1", "2", "2"]),
         ("  INDEX", ["1", "2", "3", "4"]),
     ]
@@ -404,8 +409,19 @@ def test_read_concentrations(tmp_path: Path) -> None:
     assert (c.nx, c.ny, c.n_layers) == (2, 1, 2)
     g = c.grid(1)
     assert g.shape == (2, 1, 2)
-    assert g[1, 0, 1] == 8.0  # layer 2, ix 2 (the "ROW" label holds ix)
+    assert g[1, 0, 1] == 8.0  # layer 2, ix 2
     assert c.extent() == (100.0, 200.0, 50.0, 50.0)
+
+
+def test_read_concentrations_fork_layout(tmp_path: Path) -> None:
+    """The fork's ROW / COLUMN labels and cell-centre coordinates give the
+    same grid: the indices come from the coordinates."""
+    f = tmp_path / "conc.out"
+    _conc_file(f, fork_layout=True)
+    c = read_concentrations(f)
+    assert (c.nx, c.ny, c.n_layers) == (2, 1, 2)
+    assert c.grid(1)[1, 0, 1] == 8.0
+    assert c.extent() == (50.0, 150.0, 25.0, 25.0)
 
 
 def test_read_particle_paths(tmp_path: Path) -> None:

@@ -111,7 +111,10 @@ class ConcentrationResults:
 
     ``values[t, j]`` is the concentration at time ``times[t]`` and column
     ``j``; ``ix``/``iy``/``layer`` give the grid indices of each column
-    (``ix`` from the line IWFM labels ``ROW``, ``iy`` from ``COLUMN``).
+    (``ix`` counts along x, ``iy`` from the top row down), ranked from the
+    coordinates: IWFM 2026.0.1848 and the IWFM fork label ROW / COLUMN
+    differently. ``x``/``y`` are as written: the cell's lower-right corner
+    (2026.0.1848) or its centre (fork).
     """
 
     times: list[str]
@@ -188,13 +191,22 @@ def read_concentrations(path: Path | str) -> ConcentrationResults:
     values = np.vstack(rows) if rows else np.empty((0, n))
     if values.shape[1] != n:
         raise FileFormatError(f"{path.name}: data rows have {values.shape[1]} values, expected {n}")
+    # Grid indices from the coordinates: IWFM 2026.0.1848 labels the x index
+    # "ROW" and the y index "COLUMN" and writes each cell's lower-right
+    # corner; the IWFM fork (from 56b83ef) labels them the other way round
+    # and writes cell centres. Ranking the coordinates reads both.
+    x, y = header["XCOORD"], header["YCOORD"]
+    ux = np.unique(x)
+    uy = np.unique(y)
+    ix = np.searchsorted(ux, x).astype(np.int64) + 1
+    iy = (uy.size - np.searchsorted(uy, y)).astype(np.int64)  # 1 = top row
     return ConcentrationResults(
         times=times,
-        x=header["XCOORD"],
-        y=header["YCOORD"],
+        x=x,
+        y=y,
         z=header["ZCOORD"],
-        ix=header["ROW"].astype(np.int64),  # IWFM labels the x index "ROW"
-        iy=header["COLUMN"].astype(np.int64),  # and the y index "COLUMN"
+        ix=ix,
+        iy=iy,
         layer=header["LAYER"].astype(np.int64),
         values=values,
         title=title,
