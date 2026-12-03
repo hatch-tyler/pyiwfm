@@ -1535,10 +1535,15 @@ class NativeRiparianWriterV4x(_V4xWriterBase):
                 has_ia = any(
                     r.native_ia is not None and r.riparian_ia is not None for r in cfg.element_data
                 )
-                # ISTRMRV is required when IA is written (v4.1+ layout)
+                # ISTRMRV: every v4.1-v4.12 row has it (IWFM reads 6 columns,
+                # or 8 with IA); v4.0/v4.01 rows have 5. Without a version,
+                # write it when IA or a stream node is given.
+                v40 = cfg.version.strip() in ("4.0", "4.01", "4", "40", "401")
                 has_stream_node = has_ia or any(
                     row.riparian_stream_node != 0 for row in cfg.element_data
                 )
+                if cfg.version.strip() and not v40:
+                    has_stream_node = True
                 self._write_comment(
                     f,
                     "IE  NativeCN  RiparianCN"

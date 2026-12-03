@@ -1129,7 +1129,7 @@ class Texture2Par:
         from pyiwfm.io.unsaturated_zone.writer import UnsatZoneComponentWriter
 
         writer = UnsatZoneComponentWriter(config)  # type: ignore[call-arg, arg-type]
-        writer.write_main(str(output_path))  # type: ignore[call-arg]
+        writer.write_main(str(output_path))  # type: ignore[call-arg, arg-type]
         logger.info("Wrote UZ file: %s", output_path)
 
     def write_rootzone_file(
@@ -1160,7 +1160,7 @@ class Texture2Par:
         from pyiwfm.io.rootzone.writer import RootZoneComponentWriter
 
         writer = RootZoneComponentWriter(config)  # type: ignore[call-arg, arg-type]
-        writer.write_main(str(output_path))  # type: ignore[call-arg]
+        writer.write_main(str(output_path))  # type: ignore[call-arg, arg-type]
         logger.info("Wrote RZ file: %s", output_path)
 
     def write_streams_file(
@@ -1188,7 +1188,7 @@ class Texture2Par:
         from pyiwfm.io.streams.writer import StreamComponentWriter
 
         writer = StreamComponentWriter(config)  # type: ignore[call-arg]
-        writer.write_main(str(output_path))  # type: ignore[call-arg]
+        writer.write_main(str(output_path))  # type: ignore[call-arg, arg-type]
         logger.info("Wrote streams file: %s", output_path)
 
     def write_small_watersheds_file(
@@ -1217,7 +1217,7 @@ class Texture2Par:
         from pyiwfm.io.small_watershed.writer import SmallWatershedComponentWriter
 
         writer = SmallWatershedComponentWriter(config)  # type: ignore[call-arg, arg-type]
-        writer.write_main(str(output_path))  # type: ignore[call-arg]
+        writer.write_main(str(output_path))  # type: ignore[call-arg, arg-type]
         logger.info("Wrote small watersheds file: %s", output_path)
 
     # ------------------------------------------------------------------

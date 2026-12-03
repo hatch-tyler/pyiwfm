@@ -53,7 +53,7 @@ C-------------------------------------------------------------------------------
 C   ELEMID  [ThickMax  Porosity  Lambda  HydCond  KMethod] x NLayers
 C----------------------------------------------------------------------------------------
 {% for elem in element_data %}
-    {{ elem.element_id }}{% for layer in elem.layers %}  {{ layer.thickness_max | fortran_float(10, 4) }}  {{ layer.total_porosity | fortran_float(8, 4) }}  {{ layer.lambda_param | fortran_float(8, 4) }}  {{ layer.hyd_cond | fortran_float(10, 6) }}  {{ layer.kunsat_method }}{% endfor %}
+    {{ elem.element_id }}{% for layer in elem.layers %}  {{ "%12.8g" | format(layer.thickness_max) }}  {{ "%12.8g" | format(layer.total_porosity) }}  {{ "%12.8g" | format(layer.lambda_param) }}  {{ "%14.8g" | format(layer.hyd_cond) }}  {{ layer.kunsat_method }}{% endfor %}
 
 {% endfor %}
 {% endif %}
@@ -64,11 +64,11 @@ C-------------------------------------------------------------------------------
 C   ELEMID  SoilM_L1  SoilM_L2  ...
 C----------------------------------------------------------------------------------------
 {% if uniform_moisture is not none %}
-    0{% for m in uniform_moisture %}  {{ m | fortran_float(10, 4) }}{% endfor %}
+    0{% for m in uniform_moisture %}  {{ "%12.8g" | format(m) }}{% endfor %}
 
 {% else %}
 {% for ic in initial_conditions %}
-    {{ ic.element_id }}{% for m in ic.moisture %}  {{ m | fortran_float(10, 4) }}{% endfor %}
+    {{ ic.element_id }}{% for m in ic.moisture %}  {{ "%12.8g" | format(m) }}{% endfor %}
 
 {% endfor %}
 {% endif %}

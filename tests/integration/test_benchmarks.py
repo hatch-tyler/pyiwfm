@@ -44,6 +44,12 @@ solution checks all three, and IWFM itself.
   and decline past the preconsolidation head.
 * Wilson & Miller (1978) / Wexler (1992): the 2-D plume from a continuous
   point source in uniform flow (longitudinal and transverse dispersion).
+* SCS curve number with the HELP soil-moisture modification: runoff of a
+  storm from native vegetation (root zone built in Python).
+* FAO-56 (Allen et al. 1998): soil water depletion under ET with IWFM's
+  stress coefficient (p = 0.5).
+* Kinematic wave in the unsaturated zone: a step in percolation through
+  100 ft of vadose zone (storage, front arrival).
 * Terzaghi (1925): consolidation of a doubly drained delay interbed (IWFM
   subsidence v5.0) after a step drop of the aquifer head.
 """
@@ -65,8 +71,10 @@ from pyiwfm.io.timeseries.lazy import LazyNodalLoader, TimeSeriesCache
 from pyiwfm.io.transport.results import read_concentrations, read_particle_paths
 from pyiwfm.runner.runner import find_iwfm_executables
 from tests.integration.analytical import (
+    campbell_moisture,
     delay_interbed_compaction,
     dupuit_head,
+    fao56_drydown,
     ferris_from_rest,
     hantush_drawdown,
     hunt_depletion,
@@ -75,6 +83,7 @@ from tests.integration.analytical import (
     ogata_banks,
     point_source_plume,
     recharge_mound_rise,
+    scs_runoff,
     stream_stage_steps_loss,
     stream_stage_steps_rise,
     stream_step_loss,
@@ -93,6 +102,7 @@ from tests.integration.benchmark_models import (
     HantushCase,
     ImageWellCase,
     ManningChannelCase,
+    NativeRootZoneCase,
     PlumeCase,
     RadialTravelCase,
     RechargeMoundCase,
@@ -112,6 +122,7 @@ from tests.integration.benchmark_models import (
     build_hantush_model,
     build_image_well_model,
     build_manning_channel_model,
+    build_native_rootzone_model,
     build_radial_travel_model,
     build_recharge_mound_model,
     build_recovery_model,
@@ -125,6 +136,7 @@ from tests.integration.benchmark_models import (
     build_ts_flow_model,
     build_two_aquifer_model,
     read_element_velocities,
+    read_rootzone_budget,
     read_subsidence_hydrograph,
     read_vertical_flow,
     run_model,
@@ -164,6 +176,12 @@ KNOWN_IWFM_BUGS = {
         "from the BC file's time unit to the time step (AppBC ConvertTimeUnit), so "
         "the first step's value is converted twice (1/24 of it with TUNIT 1DAY "
         "and hourly steps); later records are read after the conversion"
+    ),
+    "fast-exp-kunsat": (
+        "the unsaturated hydraulic conductivity (Campbell and van Genuchten, root "
+        "zone and unsaturated zone; UnsatZoneOps Kunsat_*) raises to a power with "
+        "FEXP, a bit-level exp approximation (Schraudolph 1999) that is never low "
+        "and up to 6.1% high: percolation is up to ~6% too high for a moisture"
     ),
     "stream-v50-slope": (
         "stream v5.0 divides the bed drop between two nodes by half their "
@@ -1318,6 +1336,143 @@ def test_plume_matches_point_source(plume_run) -> None:  # noqa: ANN001
         err = _plume_errors(case, model_dir, conc, ti)
         assert float(np.sqrt(np.mean(err**2))) < 0.03, conc.times[ti]
         assert float(np.abs(err).max()) < 0.10, conc.times[ti]
+
+
+# --- Root zone and unsaturated zone (models built in Python) -----------------
+
+
+@pytest.fixture(scope="module")
+def scs_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = NativeRootZoneCase()
+    model_dir = tmp_path_factory.mktemp("scs") / "SCS"
+    _write_and_run(build_native_rootzone_model(case), model_dir, benchmark_executables)
+    return case, read_rootzone_budget(model_dir)
+
+
+def test_scs_curve_number_runoff(scs_run) -> None:  # noqa: ANN001
+    """SCS curve-number runoff of a 3 in storm (native vegetation, root
+    zone v4.12): two curve numbers, two initial abstraction ratios, and a
+    wet soil whose retention the HELP modification reduces. Exact."""
+    case, budgets = scs_run
+    volume = case.element_area * case.root_depth
+    for k in range(4):
+        df = budgets[k]
+        assert df["NRV_RUNOFF"].iloc[0] == 0.0  # no rain on day 1
+        smi = df["NRV_BGN_STOR"].iloc[1] / volume
+        rain = case.precip[1]
+        exact = scs_runoff(rain, case.smax(k), case.ia[k], smi, case.field_capacity, case.porosity)
+        runoff = df["NRV_RUNOFF"].iloc[1] / case.element_area
+        assert runoff == pytest.approx(exact, rel=1e-9), f"element {k + 1}"
+        assert df["NRV_INFILTR"].iloc[1] / case.element_area == pytest.approx(
+            rain - exact, rel=1e-9
+        )
+    # wet soil: less retention, more runoff than the same CN and IA dry
+    assert budgets[3]["NRV_RUNOFF"].iloc[1] > budgets[2]["NRV_RUNOFF"].iloc[1] * 2.0
+
+
+@pytest.fixture(scope="module", params=["HOUR", "DAY"])
+def fao56_run(request, tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = NativeRootZoneCase(
+        initial_moisture=(0.20,) * 4,  # field capacity
+        precip=(),
+        et=0.02,
+        k_sat=1.0e-9,  # no drainage
+        days=40,
+        time_step=request.param,
+    )
+    model_dir = tmp_path_factory.mktemp(f"fao56_{request.param}") / "FAO56"
+    _write_and_run(build_native_rootzone_model(case), model_dir, benchmark_executables)
+    df = read_rootzone_budget(model_dir)[-1]
+    moisture = df["NRV_END_STOR"].to_numpy() / (4.0 * case.element_area * case.root_depth)
+    per_day = len(moisture) // case.days
+    t = np.arange(1, len(moisture) + 1) / per_day
+    exact = fao56_drydown(
+        t, 0.20, case.wilting_point, case.field_capacity, case.et, case.root_depth
+    )
+    error = np.abs(moisture - exact) / (exact - case.wilting_point)
+    return request.param, case, error
+
+
+def test_fao56_drydown(fao56_run) -> None:  # noqa: ANN001
+    """FAO-56 soil water depletion (p = 0.5, IWFM's ET reduction): ET at
+    the potential rate down to half the available water, then exponential
+    decay towards the wilting point. Hourly steps: within 0.5% of the water
+    above the wilting point after 40 days."""
+    step, _case, error = fao56_run
+    if step == "HOUR":
+        assert error.max() < 0.006
+
+
+def test_fao56_error_falls_with_the_time_step(fao56_run) -> None:  # noqa: ANN001
+    """IWFM's implicit step lags the decay (11% with daily steps after 40
+    days, first order in the step)."""
+    step, _case, error = fao56_run
+    if step == "DAY":
+        assert 0.05 < error.max() < 0.15
+
+
+UZ_Q1, UZ_Q2, UZ_DAYS = 0.005, 0.01, 3000
+
+
+@pytest.fixture(scope="module")
+def uz_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    """Root zone and 20 unsaturated layers (5 ft) at steady drainage of
+    UZ_Q1 (IWFM's conductivity), then rain of UZ_Q2 (no runoff or ET)."""
+    theta1 = campbell_moisture(UZ_Q1, 1.0, 0.45, 0.6, fast=True)
+    case = NativeRootZoneCase(
+        cn=(30.0,) * 4,
+        ia=(0.2,) * 4,
+        initial_moisture=(theta1,) * 4,
+        k_sat=1.0,
+        precip=(UZ_Q2,) * UZ_DAYS,
+        days=UZ_DAYS,
+        uz_layers=20,
+        uz_layer_thickness=5.0,
+        uz_k_sat=1.0,
+        uz_initial_moisture=theta1,
+        water_table=900.0,
+    )
+    model_dir = tmp_path_factory.mktemp("uz") / "UnsatZone"
+    _write_and_run(build_native_rootzone_model(case), model_dir, benchmark_executables)
+    gw = BudgetReader(model_dir / "Results" / "GW.hdf")
+    entire = gw.get_dataframe(len(gw.locations) - 1)
+    area = 4.0 * case.element_area
+    outflow = entire["DEEP_PERC"].to_numpy() / area  # ft/day into the aquifer
+    return case, model_dir, outflow
+
+
+def test_unsaturated_zone_kinematic_wave(uz_run) -> None:  # noqa: ANN001
+    """A step in percolation through 100 ft of vadose zone (kinematic
+    wave): the outflow keeps the old rate until the front arrives, near
+    L dtheta / dq; the column stores (theta2 - theta1) L, theta from the
+    conductivity, whatever the layering; then outflow equals inflow."""
+    case, _model_dir, outflow = uz_run
+    fast = {"k_sat": 1.0, "porosity": 0.45, "pore_size_index": 0.6, "fast": True}
+    theta1 = campbell_moisture(UZ_Q1, **fast)
+    theta2 = campbell_moisture(UZ_Q2, **fast)
+    column = case.root_depth + (1000.0 - case.water_table)  # root zone + vadose zone
+    expected = (theta2 - theta1) * column
+    stored = float(np.sum(UZ_Q2 - outflow))
+    assert stored == pytest.approx(expected, rel=1e-4)
+    assert outflow[0] == pytest.approx(UZ_Q1, rel=1e-4)
+    assert outflow[-1] == pytest.approx(UZ_Q2, rel=1e-6)
+    arrival = expected / (UZ_Q2 - UZ_Q1)  # mean travel time of the front, days
+    half = int(np.argmax(outflow > 0.5 * (UZ_Q1 + UZ_Q2))) + 1
+    assert half == pytest.approx(arrival, rel=0.05)
+
+
+@known_iwfm_bug("fast-exp-kunsat")
+def test_unsaturated_conductivity_is_campbell(uz_run) -> None:  # noqa: ANN001
+    """At steady drainage of q the vadose zone holds Campbell's moisture
+    for q (IWFM's FinalUZ.out, four decimals)."""
+    _case, model_dir, _outflow = uz_run
+    rows = [
+        [float(v) for v in ln.split()[1:]]
+        for ln in (model_dir / "Results" / "FinalUZ.out").read_text().splitlines()
+        if ln.strip() and not ln.startswith("C")
+    ]
+    exact = campbell_moisture(UZ_Q2, 1.0, 0.45, 0.6)
+    np.testing.assert_allclose(np.array(rows), exact, atol=2e-4)
 
 
 # --- Terzaghi consolidation of a delay interbed --------------------------------

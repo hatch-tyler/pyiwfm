@@ -32,6 +32,36 @@ Added
   The analytical solutions (``tests/integration/analytical.py``: K0 to
   ~1e-15, Stehfest inversion, the two-aquifer modes in closed form) have
   their own fast tests (``tests/unit/test_benchmark_analytical.py``).
+- **Root zone from Python.** A model built in Python can now carry a
+  complete native/riparian root zone that IWFM runs (v4.12 and later):
+
+  - ``RootZone.precipitation`` and ``RootZone.evapotranspiration``
+    (``ClimateSeries``, rates per day, written as the Simulation's
+    ``Precip.dat`` and ``ET.dat`` as depths per data interval).
+  - ``RootZone.native_riparian_areas`` (``LandUseAreaSeries``, written as
+    the native/riparian area file).
+  - The root zone main file names the land-use files written for the model
+    (before, only files copied from a source model), leaves the return
+    flow, reuse and irrigation period files blank without ag or urban land,
+    and gets a surface flow destinations file (outside the model).
+  - Model metadata ``rootzone_convergence`` and ``rootzone_max_iterations``
+    set the root zone solver.
+  - An unsaturated zone built in Python is now named in the Simulation main
+    file (it was written but not referenced).
+
+- **Verification benchmarks: root zone and unsaturated zone**, on
+  2026.0.1848 and the fork, with root zones built in Python:
+
+  - SCS curve number with the HELP soil-moisture modification: storm runoff
+    for two curve numbers, two initial abstraction ratios and a wet soil,
+    exact to 1e-9.
+  - FAO-56 soil water depletion (p = 0.5, IWFM's ET reduction): within
+    0.5% of the water above the wilting point with hourly steps; daily
+    steps lag by ~11% (first order in the step).
+  - Kinematic wave in the unsaturated zone: a step in percolation through
+    100 ft of vadose zone; the column stores ``(theta2 - theta1) L`` (to
+    1e-6) and the front arrives at ``L dtheta / dq``.
+
 - **Verification benchmarks: subsidence and solute plumes**, run on
   2026.0.1848 and the fork:
 
@@ -334,6 +364,21 @@ Fixed
   hourly steps): IWFM applies the first record at start-up and then
   converts all specified flows to the time step. Official 2026.0.1848 and
   the fork.
+- **IWFM bug found by the benchmarks** (``fast-exp-kunsat``): IWFM
+  evaluates the unsaturated hydraulic conductivity (Campbell and van
+  Genuchten, root zone and unsaturated zone) with a bit-level exp
+  approximation that is never low and up to 6.1% high, so percolation is
+  up to ~6% too high for a given moisture. Official 2026.0.1848 and the
+  fork.
+- **Native/riparian vegetation files without IA.** Element rows of a v4.1
+  to v4.12 file were written with 5 columns (no ISTRMRV) unless IA or a
+  stream node was given; IWFM reads 6. Rows now follow the version (5
+  columns for v4.0/v4.01 only). Land-use sub-files name their area files
+  relative to the Simulation folder, where IWFM resolves them (before:
+  relative to the sub-file's folder).
+- **Unsaturated zone parameters lost precision**: layer thickness,
+  porosity, pore size index and initial moisture were written with 4
+  decimals and the conductivity with 6 (1e-7 became 0).
 - **Stream v5.0 models written by pyiwfm could not be run.** The
   preprocessor's stream file was always written in the v4.0 layout (with
   rating tables), and in the v5.0 stream main file INTRCTYPE was its own

@@ -689,3 +689,101 @@ def point_source_plume(
     # exp(x v / 2 DL) W(u, beta): large exponent and tiny W far downstream;
     # beta >= x v / 2 DL, so the product stays finite
     return scale * math.exp(x * velocity / (2.0 * d_long)) * hantush_well_function(u, beta)
+
+
+def scs_runoff(
+    rain: float,
+    smax: float,
+    ia_ratio: float = 0.2,
+    moisture: float = 0.0,
+    field_capacity: float = 1.0,
+    porosity: float = 1.0,
+) -> float:
+    """SCS curve-number runoff of *rain* (USDA SCS 1972) with the HELP
+    soil-moisture modification (Schroeder et al. 1994): the retention
+    ``S = Smax`` while the soil moisture is at most half the field capacity,
+    falling linearly to 0 at saturation above it::
+
+        S = Smax (1 - (SM - FC/2) / (TN - FC/2)),  Ia = ia_ratio S
+        Q = (P - Ia)^2 / (P - Ia + S)  for P > Ia, else 0
+
+    Moisture, field capacity and porosity in the same units (fractions or
+    depths).
+    """
+    s = smax
+    if moisture > field_capacity / 2.0:
+        sm = min(moisture, porosity)
+        s = smax * (1.0 - (sm - field_capacity / 2.0) / (porosity - field_capacity / 2.0))
+    ia = ia_ratio * s
+    if rain <= ia:
+        return 0.0
+    return min((rain - ia) ** 2 / (rain + (1.0 - ia_ratio) * s), rain)
+
+
+def fao56_drydown(
+    t: ArrayLike,
+    moisture0: float,
+    wilting_point: float,
+    field_capacity: float,
+    etc: float,
+    root_depth: float,
+    p: float = 0.5,
+) -> NDArray[np.float64]:
+    """Soil moisture (volume fraction) of a root zone drying under potential
+    ET *etc* with no inflow or drainage (FAO-56, Allen et al. 1998): ET at
+    the potential rate while the depletion is at most ``p TAW`` (readily
+    available water), then ``Ks = (TAW - Dr) / ((1 - p) TAW)``, so the
+    moisture above the wilting point decays exponentially at
+    ``etc / ((1 - p) TAW)``. ``TAW = (FC - WP) root_depth``."""
+    t = np.asarray(t, dtype=float)
+    taw = (field_capacity - wilting_point) * root_depth
+    store0 = (moisture0 - wilting_point) * root_depth  # water above WP, depth
+    threshold = (1.0 - p) * taw  # store at the end of the unstressed phase
+    t1 = max(0.0, (store0 - threshold) / etc)
+    rate = etc / ((1.0 - p) * taw)
+    start = min(store0, threshold)
+    store = np.where(t <= t1, store0 - etc * t, start * np.exp(-rate * (t - t1)))
+    return wilting_point + store / root_depth
+
+
+def iwfm_fast_exp(x: float) -> float:
+    """IWFM's FEXP (Schraudolph 1999 without the error-balancing shift):
+    exp(x) from the bits of a double. Never low, up to 6.1% high. IWFM
+    2026.0.1848 evaluates the unsaturated conductivity with it."""
+    import struct
+
+    if x < -500.0:
+        return 0.0
+    bits = int(6497320848556798 * x + 4607182418800017408)
+    return float(struct.unpack("<d", struct.pack("<q", bits))[0])
+
+
+def campbell_conductivity(
+    moisture: float, k_sat: float, porosity: float, pore_size_index: float, fast: bool = False
+) -> float:
+    """Campbell's unsaturated conductivity ``K (theta / n)^(3 + 2 / lambda)``;
+    ``fast=True``: as IWFM computes it (:func:`iwfm_fast_exp`)."""
+    if moisture <= 0.0:
+        return 0.0
+    if moisture >= porosity:
+        return k_sat
+    x = (3.0 + 2.0 / pore_size_index) * math.log(moisture / porosity)
+    return k_sat * (iwfm_fast_exp(x) if fast else math.exp(x))
+
+
+def campbell_moisture(
+    flux: float, k_sat: float, porosity: float, pore_size_index: float, fast: bool = False
+) -> float:
+    """Moisture content at which Campbell's unsaturated conductivity equals
+    *flux* (gravity drainage: the steady moisture of a deep vadose zone
+    carrying *flux*); ``fast=True`` for IWFM's conductivity."""
+    if not fast:
+        return porosity * (flux / k_sat) ** (1.0 / (3.0 + 2.0 / pore_size_index))
+    lo, hi = 0.0, porosity
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if campbell_conductivity(mid, k_sat, porosity, pore_size_index, fast=True) < flux:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)

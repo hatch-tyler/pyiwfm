@@ -136,6 +136,75 @@ class ElementLandUse:
 
 
 @dataclass
+class ClimateSeries:
+    """Precipitation or ET of a model built in Python (written as the
+    Simulation's precipitation or ET data file).
+
+    Root zone elements and land uses refer to a column by number (1-based):
+    precipitation through ``SoilParameters.precip_column``, ET through the
+    ET column pointers of each land use.
+
+    Attributes:
+        times: Time stamp of each record: the end of the interval it covers
+        values: Rates in the model's length unit per day (e.g. ft/day), shape
+            (n_times, n_columns); written as depths per record interval, as
+            IWFM reads them
+    """
+
+    times: list[Any]
+    values: NDArray[np.float64]
+
+    def __post_init__(self) -> None:
+        self.values = np.atleast_2d(np.asarray(self.values, dtype=float))
+        if self.values.shape[0] != len(self.times):
+            if self.values.shape[0] == 1 and self.values.shape[1] == len(self.times):
+                self.values = self.values.T
+            else:
+                raise ComponentError(
+                    f"ClimateSeries: {len(self.times)} times but values of shape "
+                    f"{self.values.shape}"
+                )
+        if len(self.times) < 2:
+            raise ComponentError("ClimateSeries needs at least two records")
+
+    @property
+    def n_columns(self) -> int:
+        return int(self.values.shape[1])
+
+
+@dataclass
+class LandUseAreaSeries:
+    """Land-use areas per element over time (an IWFM land-use area file).
+
+    Attributes:
+        times: Time stamp of each record (the record holds from the previous
+            one up to this time)
+        element_ids: Element of each row of ``areas``
+        areas: Areas in the model's area unit, shape (n_times, n_elements,
+            n_categories); for native/riparian vegetation the categories are
+            native, then riparian
+    """
+
+    times: list[Any]
+    element_ids: list[int]
+    areas: NDArray[np.float64]
+
+    def __post_init__(self) -> None:
+        self.areas = np.asarray(self.areas, dtype=float)
+        if self.areas.ndim == 2:
+            self.areas = self.areas[None, :, :]
+        if self.areas.shape[:2] != (len(self.times), len(self.element_ids)):
+            raise ComponentError(
+                f"LandUseAreaSeries: areas of shape {self.areas.shape} for "
+                f"{len(self.times)} times and {len(self.element_ids)} elements"
+            )
+
+    @property
+    def n_categories(self) -> int:
+        return int(self.areas.shape[2])
+
+
+@dataclass
 class RootZone(BaseComponent):
     """
     Root zone application component.
@@ -178,6 +247,10 @@ class RootZone(BaseComponent):
         default_factory=dict, repr=False
     )
     surface_flow_dest_nvrv: dict[int, tuple[int, int]] = field(default_factory=dict, repr=False)
+    # Data of a model built in Python (written by the root zone writer)
+    precipitation: ClimateSeries | None = field(default=None, repr=False)
+    evapotranspiration: ClimateSeries | None = field(default=None, repr=False)
+    native_riparian_areas: LandUseAreaSeries | None = field(default=None, repr=False)
 
     @property
     def n_items(self) -> int:

@@ -701,11 +701,25 @@ class CompleteModelWriter:
                 cprise_factor=rz_cprise_factor,
                 k_time_unit=rz_k_time_unit,
             )
+            if self.model.metadata.get("rootzone_convergence") is not None:
+                rz_config.convergence = float(self.model.metadata["rootzone_convergence"])
+            if self.model.metadata.get("rootzone_max_iterations") is not None:
+                rz_config.max_iterations = int(self.model.metadata["rootzone_max_iterations"])
 
             writer = RootZoneComponentWriter(self.model, rz_config)
             rz_files = writer.write_all()
             for k, v in rz_files.items():
                 result.files[f"rootzone_{k}"] = v
+
+            # Precipitation and ET of a model built in Python
+            from pyiwfm.components.rootzone import ClimateSeries
+            from pyiwfm.io.rootzone.writer import write_climate_file
+
+            rz = self.model.rootzone
+            for attr, key in (("precipitation", "precipitation"), ("evapotranspiration", "et")):
+                series = getattr(rz, attr, None)
+                if isinstance(series, ClimateSeries):
+                    result.files[key] = write_climate_file(series, self.config.get_path(key), key)
         except Exception as e:
             result.errors["rootzone"] = str(e)
             logger.error(f"Root zone write failed: {e}")
@@ -1014,7 +1028,10 @@ class CompleteModelWriter:
         # Small watershed and unsaturated zone (pass-through, not regenerated)
         if self.model.source_files.get("swshed_main"):
             sim_config.swshed_main = self.config.get_relative_path("simulation_main", "swshed_main")
-        if self.model.source_files.get("unsatzone_main"):
+        if self.model.source_files.get("unsatzone_main") or (
+            self.model.unsaturated_zone is not None
+            and self.config.get_path("unsatzone_main").exists()
+        ):
             sim_config.unsatzone_main = self.config.get_relative_path(
                 "simulation_main", "unsatzone_main"
             )

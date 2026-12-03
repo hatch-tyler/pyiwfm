@@ -28,8 +28,10 @@ from pyiwfm.components.lake import (
     LakeRating,
 )
 from pyiwfm.components.rootzone import (
+    ClimateSeries,
     CropType,
     ElementLandUse,
+    LandUseAreaSeries,
     LandUseType,
     RootZone,
     SoilParameters,
@@ -84,6 +86,8 @@ __all__ = [
     "SoilParameters",
     "ElementLandUse",
     "RootZone",
+    "ClimateSeries",
+    "LandUseAreaSeries",
     # Connectors
     "StreamGWConnection",
     "StreamGWConnector",

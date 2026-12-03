@@ -2178,3 +2178,165 @@ def build_drain_model(case: DrainCase) -> IWFMModel:
         groundwater=gw,
         metadata=_metadata(case.start, case.days, "DAY"),
     )
+
+
+@dataclass
+class NativeRootZoneCase:
+    """Native vegetation over a 2 x 2 mesh of 1000 ft elements, each its own
+    subregion (the root zone budget reports each), with its own curve
+    number, initial abstraction ratio and initial soil moisture; uniform
+    soil, precipitation and ET. The aquifer lies far below the root zone.
+    """
+
+    cn: tuple[float, ...] = (70.0, 85.0, 70.0, 85.0)
+    ia: tuple[float, ...] = (0.2, 0.2, 0.05, 0.05)
+    initial_moisture: tuple[float, ...] = (0.08, 0.08, 0.08, 0.30)
+    wilting_point: float = 0.05
+    field_capacity: float = 0.20
+    porosity: float = 0.45
+    pore_size_index: float = 0.6
+    k_sat: float = 1.0e-6  # ft/day
+    root_depth: float = 3.0  # ft
+    precip: tuple[float, ...] = (0.0, 0.25, 0.0)  # ft/day, daily records
+    et: float = 0.0  # ft/day
+    days: int = 3
+    time_step: str = "DAY"  # or "HOUR"
+    inch_to_ft: float = 0.0833333  # FACTCN as pyiwfm writes it
+    # Optional unsaturated zone below the root zone (same soil)
+    uz_layers: int = 0
+    uz_layer_thickness: float = 10.0  # ft
+    uz_k_sat: float = 1.0  # ft/day
+    uz_initial_moisture: float = 0.0  # volume fraction
+    # Water table held at this head at every node (IWFM's unsaturated zone
+    # reaches from the ground surface, 1000 ft, down to the water table; its
+    # last layer stretches to it). None: no boundary conditions.
+    water_table: float | None = None
+    start: datetime = datetime(2000, 1, 1)
+
+    @property
+    def element_area(self) -> float:
+        return 1000.0 * 1000.0
+
+    def smax(self, k: int) -> float:
+        """IWFM's maximum retention of element k (0-based), ft."""
+        return (1000.0 / self.cn[k] - 10.0) * self.inch_to_ft
+
+
+def build_native_rootzone_model(case: NativeRootZoneCase) -> IWFMModel:
+    """The native-vegetation root zone problem (root zone v4.12, written by
+    pyiwfm from the model: land-use, area, precipitation and ET files)."""
+    from pyiwfm.components.rootzone import (
+        ClimateSeries,
+        LandUseAreaSeries,
+        RootZone,
+        SoilParameters,
+    )
+    from pyiwfm.io.rootzone.v4x import (
+        NativeRiparianConfigV4x,
+        NativeRiparianElementRowV4x,
+        NativeRiparianInitialRowV4x,
+    )
+
+    mesh = quad_mesh(np.array([0.0, 1000.0, 2000.0]), np.array([0.0, 1000.0, 2000.0]))
+    eids = sorted(mesh.elements)
+    mesh.subregions = {e: Subregion(id=e, name=f"Element {e}") for e in eids}
+    for e in eids:
+        mesh.elements[e].subregion = e
+    head = 950.0 if case.water_table is None else case.water_table
+    strat, gw = _one_layer(mesh, 900.0, 800.0, 10.0, 1.0e-5, 0.1, head)
+    strat.gs_elev[:] = 1000.0
+    if case.water_table is not None:
+        nodes = sorted(mesh.nodes)
+        gw.boundary_conditions = [
+            BoundaryCondition(
+                id=1,
+                bc_type="specified_head",
+                nodes=nodes,
+                values=[case.water_table] * len(nodes),
+                layer=1,
+            )
+        ]
+    rz = RootZone(n_elements=len(eids), n_layers=1)
+    for e in eids:
+        rz.soil_params[e] = SoilParameters(
+            porosity=case.porosity,
+            field_capacity=case.field_capacity,
+            wilting_point=case.wilting_point,
+            saturated_kv=case.k_sat,
+            lambda_param=case.pore_size_index,
+            kunsat_method=1,  # Campbell
+        )
+    rz.native_riparian_config = NativeRiparianConfigV4x(
+        native_root_depth=case.root_depth,
+        riparian_root_depth=case.root_depth,
+        element_data=[
+            NativeRiparianElementRowV4x(e, case.cn[k], case.cn[k], 1, 1, 0, case.ia[k], case.ia[k])
+            for k, e in enumerate(eids)
+        ],
+        initial_conditions=[
+            NativeRiparianInitialRowV4x(e, case.initial_moisture[k], case.initial_moisture[k])
+            for k, e in enumerate(eids)
+        ],
+    )
+    end = case.start + timedelta(days=case.days)
+    rz.native_riparian_areas = LandUseAreaSeries(
+        times=[end],
+        element_ids=eids,
+        areas=np.array([[[mesh.elements[e].area, 0.0] for e in eids]]),
+    )
+    times = [case.start + timedelta(days=k) for k in range(1, case.days + 1)]
+    precip = np.zeros(case.days)
+    precip[: len(case.precip)] = case.precip
+    rz.precipitation = ClimateSeries(times=times, values=precip[:, None])
+    rz.evapotranspiration = ClimateSeries(times=times, values=np.full((case.days, 1), case.et))
+    uz = None
+    if case.uz_layers:
+        from pyiwfm.components.unsaturated_zone import (
+            AppUnsatZone,
+            UnsatZoneElement,
+            UnsatZoneLayer,
+        )
+
+        uz = AppUnsatZone(n_layers=case.uz_layers, time_unit="1DAY")
+        for e in eids:
+            uz.add_element(
+                UnsatZoneElement(
+                    element_id=e,
+                    layers=[
+                        UnsatZoneLayer(
+                            thickness_max=case.uz_layer_thickness,
+                            total_porosity=case.porosity,
+                            lambda_param=case.pore_size_index,
+                            hyd_cond=case.uz_k_sat,
+                            kunsat_method=1,
+                        )
+                        for _ in range(case.uz_layers)
+                    ],
+                    initial_moisture=np.full(case.uz_layers, case.uz_initial_moisture),
+                )
+            )
+    meta = _metadata(case.start, case.days, case.time_step)
+    meta.update(
+        rootzone_k_factor=1.0,
+        rootzone_k_time_unit="1DAY",
+        rootzone_convergence=1.0e-8,
+        rootzone_max_iterations=500,
+    )
+    return IWFMModel(
+        name="NativeRootZone",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        rootzone=rz,
+        unsaturated_zone=uz,
+        metadata=meta,
+    )
+
+
+def read_rootzone_budget(model_dir: Path) -> list:
+    """Root zone budget per subregion (location order of the file, the
+    entire model area last)."""
+    from pyiwfm.io.budget.reader import BudgetReader
+
+    reader = BudgetReader(model_dir / "Results" / "RootZone.hdf")
+    return [reader.get_dataframe(i) for i in range(len(reader.locations))]
