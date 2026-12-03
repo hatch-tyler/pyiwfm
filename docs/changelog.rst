@@ -193,6 +193,18 @@ Added
 Fixed
 ~~~~~
 
+- **Root zone soil parameters lost precision when written**, for models
+  read from files as well as built in Python: wilting point to one
+  decimal (0.12 became ``0.1``), field capacity, porosity, pore size
+  index and conductivity to two (a K of 0.0045 became ``0.00``), ponded
+  conductivity, capillary rise and the precipitation factor to one. Tile
+  drain, sub-irrigation and general-head conductances (six decimals) and
+  Kh anomalies (four) had the same problem with small values. All are
+  now written in full. The sample model's soil values are round
+  numbers, which is why the round-trip tests did not catch it.
+- **The subsidence initial-conditions file was not written.** The
+  subsidence main file still named it, so IWFM failed to open it. It is
+  now written next to the main file, and the main file points to it.
 - **Subsidence v5.0 files were misread by IWFM.** pyiwfm read and wrote
   the interbed discretization length (SUBDZ) after the hydrograph output
   section; IWFM, and its manual, put it right after the output unit, so
@@ -409,6 +421,13 @@ Changed
   budget is within 1 % of ``U(cv t/H²)·Ss·b·Δh`` from day 5 (0.3 % rms),
   the released water leaves through the specified heads, and the
   subsidence hydrograph agrees with the budget (about 5 s).
+- **Re-running the benchmarks against other IWFM builds.** The IWFM bugs
+  the benchmarks found are listed in ``KNOWN_IWFM_BUGS`` and marked as
+  expected failures, strict with the official executables (a fixed
+  official build makes the test fail with ``XPASS(strict)``).
+  ``IWFM_BENCHMARK_BIN`` runs the benchmarks with another build, for
+  example the fork, with non-strict markers that report a fixed bug as
+  ``XPASS``.
 - **Subsidence from Python** (``subsidence_config_from_nodes``,
   ``AppGW.node_subsidence``). ``write_model`` now writes subsidence
   defined in Python, ``NodeSubsidence`` per node or the per-layer

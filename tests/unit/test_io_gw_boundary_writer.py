@@ -337,7 +337,7 @@ class TestWriteGeneralHeadBC:
         assert "FACTC" in text
         assert "TUNIT" in text
         assert "100.0000" in text
-        assert "0.500000" in text
+        assert 0.5 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
 
     def test_factor_division(self, tmp_path: Path) -> None:
         bcs = [
@@ -358,7 +358,7 @@ class TestWriteGeneralHeadBC:
         text = result.read_text()
         # head: 200 / 2 = 100; conductance: 6 / 3 = 2
         assert "100.0000" in text
-        assert "2.000000" in text
+        assert 2.0 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
 
     def test_zero_head_factor_fallback(self, tmp_path: Path) -> None:
         bcs = [
@@ -396,7 +396,7 @@ class TestWriteGeneralHeadBC:
         )
         result = write_general_head_bc(cfg, tmp_path / "gh.dat")
         text = result.read_text()
-        assert "5.500000" in text
+        assert 5.5 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
 
     def test_multiple_bcs(self, tmp_path: Path) -> None:
         bcs = [
@@ -463,7 +463,7 @@ class TestWriteConstrainedGhBC:
         assert "FACTC" in text
         assert "TUNITC" in text
         assert "100.0000" in text
-        assert "0.500000" in text
+        assert 0.5 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
         assert "50.0000" in text
         assert "10.0000" in text
 
@@ -490,7 +490,7 @@ class TestWriteConstrainedGhBC:
         text = result.read_text()
         # head: 400/2=200, cond: 9/3=3, constraining_head: 200/2=100, max_flow: 50/5=10
         assert "200.0000" in text
-        assert "3.000000" in text
+        assert 3.0 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
         assert "100.0000" in text
         assert "10.0000" in text
 
@@ -540,7 +540,7 @@ class TestWriteConstrainedGhBC:
         )
         result = write_constrained_gh_bc(cfg, tmp_path / "cgh.dat")
         text = result.read_text()
-        assert "4.400000" in text
+        assert 4.4 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
 
     def test_zero_max_flow_factor_fallback(self, tmp_path: Path) -> None:
         bcs = [
@@ -684,7 +684,7 @@ class TestOutputFormatting:
         assert parts[1] == "2"
         assert parts[2] == "4"
         assert parts[3] == "500.0000"
-        assert parts[4] == "1.500000"
+        assert float(parts[4]) == 1.5
         assert parts[5] == "250.0000"
         assert parts[6] == "6"
         assert parts[7] == "75.0000"

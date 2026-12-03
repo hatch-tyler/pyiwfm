@@ -703,6 +703,9 @@ class TerzaghiCase:
 
     interbed_thickness: float = 20.0  # ft, one interbed (b); drains both faces
     n_interbeds: float = 1.0  # NEQ
+    # Must exceed NEQ * b: the fork subtracts all NEQ interbeds from the
+    # aquifer thickness and stops at startup otherwise
+    aquifer_thickness: float = 100.0  # ft
     inelastic_ss: float = 1.0e-4  # 1/ft, skeletal inelastic specific storage
     elastic_ss: float = 1.0e-6  # 1/ft
     # IWFM reads the interbed Kv as length per simulation time step (no
@@ -738,7 +741,8 @@ def build_terzaghi_model(case: TerzaghiCase) -> IWFMModel:
     axis = np.array([0.0, 1.0, 2.0]) * case.mesh_cell
     mesh = quad_mesh(axis, axis)
     n = mesh.n_nodes
-    top, bottom = 1000.0, 900.0
+    top = 1000.0
+    bottom = top - case.aquifer_thickness
     strat = Stratigraphy(
         n_layers=1,
         n_nodes=n,

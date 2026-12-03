@@ -457,7 +457,7 @@ class TestRootZoneComponentWriter:
         data_lines = [
             line
             for line in lines
-            if line.strip().startswith(("1", "2", "3", "4")) and "0.20" in line
+            if line.strip().startswith(("1", "2", "3", "4")) and "0.2" in line.split()
         ]  # Default field capacity
         assert len(data_lines) >= 4  # At least 4 elements
 

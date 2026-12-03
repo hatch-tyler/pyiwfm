@@ -47,7 +47,7 @@ def write_tile_drain_file(config: TileDrainConfig, filepath: Path | str) -> Path
                     cond = cond / config.drain_conductance_factor
                 f.write(
                     f"     {td.id:>6d}  {td.gw_node:>6d}  "
-                    f"{elev:>12.4f}  {cond:>12.6f}  "
+                    f"{elev:>12.4f}  {cond:>14.8g}  "
                     f"{td.dest_type:>3d}  {td.dest_id:>6d}\n"
                 )
 
@@ -65,5 +65,5 @@ def write_tile_drain_file(config: TileDrainConfig, filepath: Path | str) -> Path
                     elev = elev / config.subirig_height_factor
                 if config.subirig_conductance_factor not in (0.0, 1.0):
                     cond = cond / config.subirig_conductance_factor
-                f.write(f"     {si.id:>6d}  {si.gw_node:>6d}  {elev:>12.4f}  {cond:>12.6f}\n")
+                f.write(f"     {si.id:>6d}  {si.gw_node:>6d}  {elev:>12.4f}  {cond:>14.8g}\n")
     return filepath

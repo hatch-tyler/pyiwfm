@@ -428,7 +428,7 @@ class TestRootZoneWriterEdgeCases:
         content = result.read_text()
 
         # Should have custom wilting point 0.1 for elements with soil params
-        assert "0.1" in content
+        assert 0.1 in [float(t) for t in content.split() if t.replace(".", "", 1).isdigit()]
 
     def test_elements_use_defaults_when_no_soil_params(self, mock_model_with_grid, rootzone_config):
         """Test elements use defaults when no soil parameters."""
@@ -438,8 +438,12 @@ class TestRootZoneWriterEdgeCases:
         content = result.read_text()
 
         # Should use default values
-        assert "0.0" in content  # default wilting point
-        assert "0.20" in content  # default field capacity
+        assert 0.0 in [
+            float(t) for t in content.split() if t.replace(".", "", 1).isdigit()
+        ]  # default wilting point
+        assert 0.2 in [
+            float(t) for t in content.split() if t.replace(".", "", 1).isdigit()
+        ]  # default field capacity
 
     def test_custom_version_in_main(self, mock_model, tmp_path):
         """Test custom version appears in main file."""
@@ -463,7 +467,7 @@ class TestRootZoneWriterEdgeCases:
         result = writer.write_main()
         content = result.read_text()
 
-        assert "0.01" in content
+        assert 0.01 in [float(t) for t in content.split() if t.replace(".", "", 1).isdigit()]
         assert "200" in content
 
     def test_custom_soil_defaults(self, mock_model_with_grid, tmp_path):
@@ -480,7 +484,23 @@ class TestRootZoneWriterEdgeCases:
         content = result.read_text()
 
         # Check all elements have custom defaults
-        assert "0.30" in content
+        assert 0.3 in [float(t) for t in content.split() if t.replace(".", "", 1).isdigit()]
+
+    def test_soil_values_keep_precision(self, mock_model_with_grid, tmp_path):
+        """Soil parameters are written in full (WP was rounded to 0.1, K to 0.01)."""
+        config = RootZoneWriterConfig(
+            output_dir=tmp_path,
+            wilting_point=0.123,
+            field_capacity=0.3125,
+            total_porosity=0.4375,
+            pore_size_index=0.615,
+            hydraulic_conductivity=0.0045,
+        )
+        content = RootZoneComponentWriter(mock_model_with_grid, config).write_main().read_text()
+        row = next(
+            ln.split() for ln in content.splitlines() if ln.split()[:1] == ["1"] and "0.123" in ln
+        )
+        assert [float(v) for v in row[1:6]] == [0.123, 0.3125, 0.4375, 0.615, 0.0045]
 
     def test_no_grid_produces_empty_elements(self, mock_model, rootzone_config):
         """Test no grid produces no element rows."""
@@ -503,7 +523,9 @@ class TestRootZoneWriterEdgeCases:
         content = result.read_text()
 
         # Should use default values
-        assert "0.0" in content  # default wilting point
+        assert 0.0 in [
+            float(t) for t in content.split() if t.replace(".", "", 1).isdigit()
+        ]  # default wilting point
 
     def test_soil_params_missing_for_some_elements(
         self, mock_model_with_grid, mock_soil_params, rootzone_config
@@ -520,8 +542,12 @@ class TestRootZoneWriterEdgeCases:
         content = result.read_text()
 
         # Should have both custom (0.1 wilting point) and default (0.0)
-        assert "0.1" in content  # custom from mock_soil_params
-        assert "0.0" in content  # default for elements without params
+        assert 0.1 in [
+            float(t) for t in content.split() if t.replace(".", "", 1).isdigit()
+        ]  # custom from mock_soil_params
+        assert 0.0 in [
+            float(t) for t in content.split() if t.replace(".", "", 1).isdigit()
+        ]  # default for elements without params
 
     def test_unit_conversion_factors_in_output(self, mock_model, tmp_path):
         """Test unit conversion factors appear in output."""
@@ -536,7 +562,7 @@ class TestRootZoneWriterEdgeCases:
         result = writer.write_main()
         content = result.read_text()
 
-        assert "0.05" in content
+        assert 0.05 in [float(t) for t in content.split() if t.replace(".", "", 1).isdigit()]
         assert "1min" in content
 
     def test_gw_uptake_flag(self, mock_model, tmp_path):

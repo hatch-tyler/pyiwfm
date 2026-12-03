@@ -19,6 +19,7 @@ solution checks all three, and IWFM itself.
 from __future__ import annotations
 
 import math
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -30,6 +31,7 @@ from pyiwfm.io.hydrograph_reader import IWFMHydrographReader
 from pyiwfm.io.model_writer import write_model
 from pyiwfm.io.timeseries.lazy import LazyNodalLoader, TimeSeriesCache
 from pyiwfm.io.transport.results import read_concentrations
+from pyiwfm.runner.runner import find_iwfm_executables
 from tests.integration.analytical import (
     hantush_drawdown,
     hunt_depletion,
@@ -58,6 +60,54 @@ from tests.integration.benchmark_models import (
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow, pytest.mark.verification]
 
+# Another IWFM build (a folder with its PreProcessor and Simulation, e.g. the
+# fork) to run the benchmarks with instead of the official 2026.0.1848
+# executables shipped with the sample model.
+BENCHMARK_BIN = os.environ.get("IWFM_BENCHMARK_BIN", "")
+
+# IWFM bugs the benchmarks found, recorded as xfails. With the official
+# executables they are strict: a fixed official build makes the test fail
+# ("XPASS(strict)"), the signal to remove the marker. With IWFM_BENCHMARK_BIN
+# they are not strict, so a build that fixes a bug reports XPASS (run with
+# -rxX to list them) and one that does not reports xfail.
+KNOWN_IWFM_BUGS = {
+    "nodal-velocity": (
+        "nodal GW velocities (ComputeVelocity in Class_GWZBudget.f90) are twice "
+        "the Darcy flux at interior nodes of a regular quad mesh (both faces on "
+        "either side of a node add the full flux), and equal to it at boundary "
+        "nodes; transport and the velocity outputs use them"
+    ),
+    "subsidence-neq-thinning": (
+        "v5.0 subsidence thins the representative interbed by the compaction of "
+        "all NEQ interbeds (InterbedThick = InterbedThick_P - Subsidence, "
+        "Subsidence already multiplied by NEQ in UpdateSubsidence), so with "
+        "NEQ > 1 the interbed loses thickness NEQ times too fast"
+    ),
+}
+
+
+def known_iwfm_bug(key: str) -> pytest.MarkDecorator:
+    """xfail for a bug in :data:`KNOWN_IWFM_BUGS` (strict for official IWFM)."""
+    return pytest.mark.xfail(
+        strict=not BENCHMARK_BIN,
+        reason=f"IWFM 2026.0.1848 bug [{key}]: {KNOWN_IWFM_BUGS[key]}",
+    )
+
+
+@pytest.fixture(scope="session")
+def benchmark_executables(request):  # noqa: ANN001, ANN201
+    """IWFM executables for the benchmarks: IWFM_BENCHMARK_BIN if set, else
+    the official ones that come with the sample model."""
+    if not BENCHMARK_BIN:
+        return request.getfixturevalue("iwfm_executables")
+    folder = Path(BENCHMARK_BIN)
+    exes = find_iwfm_executables(search_paths=[folder])
+    for exe in (exes.preprocessor, exes.simulation):
+        if exe is None or Path(exe).parent.resolve() != folder.resolve():
+            pytest.fail(f"IWFM_BENCHMARK_BIN={folder}: PreProcessor/Simulation not found there")
+    return exes
+
+
 # The well is a point sink at one node; drawdown one cell away carries the
 # largest discretisation error (~5% on the 100 ft mesh), beyond that ~1.5%.
 THEIS_REL_TOL_FIRST_CELL = 0.06
@@ -66,14 +116,14 @@ CHECK_DAYS = (1, 2, 5)
 
 
 @pytest.fixture(scope="module")
-def theis_run(tmp_path_factory, iwfm_executables):  # noqa: ANN001, ANN201
+def theis_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
     case = TheisCase()
     model, ray = build_theis_model(case)
     model_dir = tmp_path_factory.mktemp("theis") / "Theis"
     result = write_model(model, model_dir)
     assert not result.errors, result.errors
     set_benchmark_gw_outputs(model_dir)
-    run_model(model_dir, iwfm_executables)
+    run_model(model_dir, benchmark_executables)
     return case, model, ray, model_dir
 
 
@@ -138,14 +188,14 @@ HANTUSH_REL_TOL = 0.03
 
 
 @pytest.fixture(scope="module")
-def hantush_run(tmp_path_factory, iwfm_executables):  # noqa: ANN001, ANN201
+def hantush_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
     case = HantushCase()
     model, ray = build_hantush_model(case)
     model_dir = tmp_path_factory.mktemp("hantush") / "Hantush"
     result = write_model(model, model_dir)
     assert not result.errors, result.errors
     set_benchmark_gw_outputs(model_dir)
-    run_model(model_dir, iwfm_executables)
+    run_model(model_dir, benchmark_executables)
     return case, model, ray, model_dir
 
 
@@ -210,14 +260,14 @@ DEPLETION_CHECK_HOURS = (6, 24, 48, 120)
 
 
 @pytest.fixture(scope="module")
-def depletion_run(tmp_path_factory, iwfm_executables):  # noqa: ANN001, ANN201
+def depletion_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
     case = StreamDepletionCase()
     model, ray = build_stream_depletion_model(case)
     model_dir = tmp_path_factory.mktemp("depletion") / "StreamDepletion"
     result = write_model(model, model_dir, stream_version="4.0")
     assert not result.errors, result.errors
     set_benchmark_gw_outputs(model_dir)
-    run_model(model_dir, iwfm_executables)
+    run_model(model_dir, benchmark_executables)
     return case, model, ray, model_dir
 
 
@@ -277,13 +327,13 @@ TRANSPORT_MAX_TOL = 0.12
 
 
 @pytest.fixture(scope="module")
-def transport_run(tmp_path_factory, iwfm_executables):  # noqa: ANN001, ANN201
+def transport_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
     case = TransportCase()
     model_dir = tmp_path_factory.mktemp("transport") / "Transport1D"
     model = build_transport_model(case, model_dir)
     result = write_model(model, model_dir)
     assert not result.errors, result.errors
-    run_model(model_dir, iwfm_executables)
+    run_model(model_dir, benchmark_executables)
     conc = read_concentrations(model_dir / "Results" / "SoluteConc.out")
     return case, model_dir, conc
 
@@ -352,16 +402,7 @@ def test_transport_matches_advection_dispersion(transport_run) -> None:  # noqa:
     assert not failures, "off the advection-dispersion solution:\n" + "\n".join(failures)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "IWFM 2026.0.1848 bug: nodal GW velocities (ComputeVelocity in "
-        "Class_GWZBudget.f90) are twice the Darcy flux at interior nodes of a "
-        "regular quad mesh (both faces on either side of a node add the full "
-        "flux), and equal to it at boundary nodes; transport and the velocity "
-        "outputs use them"
-    ),
-)
+@known_iwfm_bug("nodal-velocity")
 def test_transport_velocity_is_darcy_flux(transport_run) -> None:  # noqa: ANN001
     case, model_dir, _conc = transport_run
     assert _iwfm_pore_velocity(case, model_dir) == pytest.approx(case.velocity, rel=0.01)
@@ -386,10 +427,10 @@ def _run_terzaghi(case: TerzaghiCase, model_dir: Path, exes):  # noqa: ANN001, A
 
 
 @pytest.fixture(scope="module")
-def terzaghi_run(tmp_path_factory, iwfm_executables):  # noqa: ANN001, ANN201
+def terzaghi_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
     case = TerzaghiCase()
     model_dir = tmp_path_factory.mktemp("terzaghi") / "Terzaghi"
-    budget = _run_terzaghi(case, model_dir, iwfm_executables)
+    budget = _run_terzaghi(case, model_dir, benchmark_executables)
     return case, model_dir, budget
 
 
@@ -431,20 +472,11 @@ def test_terzaghi_hydrograph_output(terzaghi_run) -> None:  # noqa: ANN001
     np.testing.assert_allclose(hyd[1:], budget["CUM_SUBSIDENCE"] / case.area, rtol=5e-3)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "IWFM 2026.0.1848 bug: v5.0 subsidence thins the representative "
-        "interbed by the compaction of all NEQ interbeds "
-        "(InterbedThick = InterbedThick_P - Subsidence, Subsidence already "
-        "multiplied by NEQ in UpdateSubsidence), so with NEQ > 1 the "
-        "interbed loses thickness NEQ times too fast"
-    ),
-)
-def test_terzaghi_equivalent_interbeds(tmp_path, iwfm_executables) -> None:  # noqa: ANN001
+@known_iwfm_bug("subsidence-neq-thinning")
+def test_terzaghi_equivalent_interbeds(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
     """NEQ equivalent interbeds compact NEQ times as much as one."""
-    case = TerzaghiCase(n_interbeds=10.0)
-    budget = _run_terzaghi(case, tmp_path / "Terzaghi", iwfm_executables)
+    case = TerzaghiCase(n_interbeds=10.0, aquifer_thickness=2000.0)  # > NEQ * b
+    budget = _run_terzaghi(case, tmp_path / "Terzaghi", benchmark_executables)
     final = float(budget["CUM_SUBSIDENCE"].iloc[-1]) / case.area
     # One interbed reaches 0.9990 of Ss*b*dh (0.05% finite strain, Tv = 3);
     # IWFM gives 0.9947 for NEQ = 10 (the interbed thins 10x too fast)

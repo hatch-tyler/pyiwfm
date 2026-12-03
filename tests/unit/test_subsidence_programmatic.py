@@ -165,3 +165,22 @@ class TestGWWriterProgrammatic:
         gw.subsidence = []
         path = self._writer(tmp_path, gw).write_subsidence()
         assert read_gw_subsidence(path, n_nodes=3, n_layers=2).interbed_dz == 0.25
+
+    def test_ic_file_written_next_to_main_file(self, tmp_path: Path) -> None:
+        """A config with IC data gets its IC file written and referenced."""
+        cfg = subsidence_config_from_nodes(_nodes())
+        cfg._raw_ic_file = r"..\..\Elsewhere\SubsIC.dat"
+        cfg.ic_interbed_thick = np.full((3, 2), 19.5)
+        cfg.ic_precompact_head = np.full((3, 2), 99.0)
+        gw = MagicMock()
+        gw.subsidence_config = cfg
+        model = MagicMock()
+        model.groundwater = gw
+        writer = GWComponentWriter(model, GWWriterConfig(output_dir=tmp_path, gw_subdir="GW"))
+        path = writer.write_subsidence()
+
+        assert (tmp_path / "GW" / "SubsIC.dat").exists()
+        assert r"GW\SubsIC.dat" in path.read_text(encoding="utf-8")
+        assert cfg._raw_ic_file == r"..\..\Elsewhere\SubsIC.dat"  # model left unchanged
+        back = read_gw_subsidence(path, base_dir=tmp_path, n_nodes=3, n_layers=2)
+        np.testing.assert_allclose(back.ic_interbed_thick, 19.5)

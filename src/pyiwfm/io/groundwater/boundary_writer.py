@@ -99,7 +99,7 @@ def write_general_head_bc(config: GWBoundaryConfig, filepath: Path | str) -> Pat
                 )
                 f.write(
                     f"     {bc.node_id:>6d}  {bc.layer:>3d}  "
-                    f"{bc.ts_column:>4d}  {head:>12.4f}  {cond:>12.6f}\n"
+                    f"{bc.ts_column:>4d}  {head:>12.4f}  {cond:>14.8g}\n"
                 )
     return filepath
 
@@ -138,7 +138,7 @@ def write_constrained_gh_bc(config: GWBoundaryConfig, filepath: Path | str) -> P
                 )
                 f.write(
                     f"     {bc.node_id:>6d}  {bc.layer:>3d}  "
-                    f"{bc.ts_column:>4d}  {head:>12.4f}  {cond:>12.6f}  "
+                    f"{bc.ts_column:>4d}  {head:>12.4f}  {cond:>14.8g}  "
                     f"{ch:>12.4f}  {bc.max_flow_ts_column:>4d}  {mf:>12.4f}\n"
                 )
     return filepath

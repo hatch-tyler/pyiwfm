@@ -45,6 +45,57 @@ Running Tests
     # Run specific test file
     pytest tests/unit/test_mesh.py -v
 
+``tests/unit`` is what CI runs on every push; it needs no model data or
+IWFM executables.
+
+Integration Tests
+~~~~~~~~~~~~~~~~~
+
+``tests/integration`` reads, writes and runs real models:
+
+.. code-block:: bash
+
+    pytest tests/ -m integration       # all integration tests
+    pytest tests/ -m verification      # benchmarks against analytical solutions
+    pytest tests/ -m roundtrip         # read -> write -> read
+
+The IWFM 2026.0.1848 sample model is downloaded on first use from the
+``hatch-tyler/iwfm-test-models`` GitHub release (DWR's zip, unmodified,
+checked against a pinned SHA-256), with the CNRA portal as fallback. Set
+``IWFM_SAMPLE_MODEL_DIR`` to use a local copy instead. Tests that run IWFM
+use the official executables in the sample's ``Bin/`` folder (Windows; there
+is no official Linux 2026 build, so they skip on Linux). Other environment
+variables enable optional tests:
+
+- ``C2VSIMCG_DIR``, ``C2VSIMFG_DIR``: tests on the C2VSim coarse and fine
+  grid models; ``C2VSIMFG_SUBS_HDF`` points at the fine grid's subsidence
+  output.
+- ``IWFM_FORK_BIN`` and ``IWFM_FORK_SAMPLE_DIR``: tests of the
+  integrated-water-flow-model fork's own options.
+- ``IWFM_BENCHMARK_BIN``: a folder with another IWFM build to run the
+  verification benchmarks with (see below).
+
+Verification Benchmarks
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``tests/integration/test_benchmarks.py`` builds models with pyiwfm's API,
+writes them, runs IWFM and compares the results with analytical solutions:
+Theis, Hantush–Jacob (leaky aquifer), Hunt (1999) stream depletion, 1-D
+advection-dispersion (Lagrangian transport) and Terzaghi consolidation
+(subsidence v5.0 delay interbeds). They take about 90 s in total.
+
+Bugs the benchmarks found in IWFM itself are listed in ``KNOWN_IWFM_BUGS``
+in that file and marked as expected failures. With the official
+executables these are strict: when a new official IWFM build fixes a bug,
+its test fails with ``XPASS(strict)``, which means the marker can be
+removed. To check whether another build (for example the fork) fixes them,
+point ``IWFM_BENCHMARK_BIN`` at its folder; the markers are then not strict
+and a fixed bug is reported as ``XPASS``:
+
+.. code-block:: bash
+
+    IWFM_BENCHMARK_BIN=/path/to/iwfm/Bin pytest tests/integration/test_benchmarks.py -rxX
+
 Code Style
 ~~~~~~~~~~
 

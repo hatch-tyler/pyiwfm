@@ -34,51 +34,55 @@ end-to-end examples.
      - Mutation helper
      - One-liner
    * - Mesh (nodes, elements)
-     - ``io.ascii.read_nodes`` / ``read_elements`` ↔ ``io.preprocessor_writer``
+     - ``io.preprocessor.mesh.read_nodes`` / ``read_elements`` ↔ ``io.preprocessor.writer``
      - direct on ``model.mesh``
      - ``model.mesh.nodes[1].x = 0.0``
    * - Stratigraphy
-     - ``io.ascii.read_stratigraphy`` ↔ same writer
+     - ``io.preprocessor.mesh.read_stratigraphy`` ↔ ``io.preprocessor.writer``
      - :meth:`IWFMModel.set_stratigraphy_from_thicknesses`
      - ``model.set_stratigraphy_from_thicknesses(...)``
    * - Aquifer parameters (Kh, Kv, Ss, Sy, aquitard_kv)
-     - ``io.gw_main_writer`` ↔ same reader
+     - ``io.groundwater.main_reader`` ↔ ``io.groundwater.main_writer``
      - :meth:`IWFMModel.set_aquifer_parameter` / :meth:`~IWFMModel.set_aquifer_parameter_at`
      - ``model.set_aquifer_parameter("kh", layer=1, values=arr)``
    * - Initial heads
-     - ``io.gw_main_writer`` (embedded in GW main file)
+     - ``io.groundwater.main_writer`` (embedded in GW main file)
      - direct on ``model.groundwater.aquifer_params``
      - ``params.heads[i, layer] = h``
    * - GW boundary conditions / pumping / tile drains
-     - ``io.gw_boundary_writer``, ``gw_pumping_writer``, ``gw_tiledrain_writer``
+     - ``io.groundwater.boundary_writer``, ``pumping_writer``, ``tiledrain_writer``
      - direct on ``model.groundwater``
      - ``gw.add_boundary_condition(bc)``
+   * - Subsidence (v4.0 interbeds, v5.0 delay interbeds)
+     - ``io.groundwater.subsidence`` ↔ ``io.groundwater.subsidence_writer``
+     - direct on ``model.groundwater`` (``node_subsidence``, or a ``subsidence_config`` from ``subsidence_config_from_nodes``)
+     - ``gw.node_subsidence.append(NodeSubsidence(...))``
    * - GW observation wells (hydrograph locations)
-     - ``io.gw_main_writer`` (embedded section)
+     - ``io.groundwater.main_writer`` (embedded section)
      - :meth:`IWFMModel.add_observation_well` / :meth:`~IWFMModel.remove_observation_well`
      - ``model.add_observation_well(node_id, layer, x, y, name)``
    * - Stream network (reaches, nodes, diversions, bypasses, inflows)
-     - ``io.stream_writer``, ``stream_diversion_writer``, ``stream_bypass_writer``, ``stream_inflow_writer``
+     - ``io.streams.writer``, ``diversion_writer``, ``bypass_writer``, ``inflow_writer``
      - direct on ``model.streams``
-     - ``stream.add_reach(reach)``
+     - ``stream.add_reach(reach)``; inflows: ``stream.add_inflow(StreamInflow(node, rates))``
    * - Lakes
-     - ``io.lake_writer``
+     - ``io.lakes.writer``
      - direct on ``model.lakes``
      - ``lakes.add_lake(lake)``
    * - Root zone (crop types, soil, land use)
-     - ``io.rootzone_writer`` (+ v4.x / native / nonponded / ponded / urban variants)
+     - ``io.rootzone.writer`` (+ ``v4x`` / ``native`` / ``nonponded`` / ``ponded`` / ``urban``)
      - direct on ``model.rootzone``
      - ``rootzone.crop_types[id] = ct``
    * - Small watersheds
-     - ``io.small_watershed_writer``
+     - ``io.small_watershed.writer``
      - direct on ``model.small_watersheds``
      - ``sw.add_watershed(ws)``
    * - Unsaturated zone
-     - ``io.unsaturated_zone_writer``
+     - ``io.unsaturated_zone.writer``
      - direct on ``model.unsaturated_zone``
      - ``uz.add_node(n)``
    * - Time series (pumping schedules, BCs, inflows, climate)
-     - ``io.timeseries_writer``, ``timeseries_ascii``
+     - ``io.timeseries.writer``, ``io.timeseries.ascii``
      - direct on the relevant time-series object
      - ``ts.values[i] = v``
    * - Supply adjustment specification
@@ -86,7 +90,7 @@ end-to-end examples.
      - direct on ``model.supply_adjustment``
      - ``model.supply_adjustment.codes[t] = "10"``
    * - Simulation main file (dates, solver options)
-     - ``io.simulation_writer``
+     - ``io.simulation.writer``
      - direct on the simulation config
      - (configure before re-running with ``IWFMRunner``)
 
@@ -117,33 +121,33 @@ via :class:`~pyiwfm.runner.IWFMRunner`.
    * - Module
      - Source
      - Available report exports
-   * - ``io.timeseries_io.LazyNodalLoader``
+   * - ``io.timeseries.LazyNodalLoader``
      - IWFM HDF5 (``GWHeadAtAllNodes``)
      - none — see web-viewer download endpoints in ``visualization/webapi``
-   * - ``io.timeseries_io.LazyTabularLoader`` / ``io.hydrograph_reader``
+   * - ``io.timeseries.LazyTabularLoader`` / ``io.hydrograph_reader``
      - IWFM hydrograph output (.out)
      - same
-   * - ``io.gw_subsidence`` (read side)
+   * - ``io.timeseries.LazyNodalLoader`` (subsidence)
      - IWFM ``SubsidenceAtAllNodes`` HDF5
      - same
-   * - ``io.budget``, ``io.zbudget``
+   * - ``io.budget.reader``, ``io.budget.zone_reader``
      - IWFM ``*_Budget.hdf``
-     - ``io.budget_excel``, ``io.zbudget_excel`` (exposed via ``pyiwfm budget`` / ``pyiwfm zbudget`` CLI)
-   * - ``io.simulation_messages``
+     - ``io.budget.excel``, ``io.budget.zone_excel`` (exposed via ``pyiwfm budget`` / ``pyiwfm zbudget`` CLI)
+   * - ``io.simulation.messages``
      - IWFM ``SimulationMessages.out`` log
      - none (read for diagnostics)
    * - ``io.area_loader``
      - cached HDF5 produced by the rootzone pipeline
-     - none — the canonical input path is ``rootzone_writer``
+     - none — the canonical input path is ``io.rootzone.writer``
    * - ``io.cache_builder`` / ``io.cache_loader``
      - internal SQLite cache for the web viewer
      - not user-facing
    * - ``io.drawdown``
      - computes drawdown by comparing two model runs
-     - tabular CSV / JSON / Excel writers (planned, Phase 2.2.a)
-   * - ``io.stream_depletion``
+     - ``write_drawdown_timeseries_csv`` / ``_json`` / ``_excel`` (``pyiwfm drawdown``)
+   * - ``io.streams.depletion``
      - computes stream depletion by comparing two model runs
-     - tabular CSV / JSON / Excel writers + plots + maps (planned, Phase 2.2.a)
+     - ``write_stream_depletion_csv`` / ``_json`` / ``_excel``, plots and maps (``pyiwfm depletion``)
 
 Why this distinction matters
 ----------------------------

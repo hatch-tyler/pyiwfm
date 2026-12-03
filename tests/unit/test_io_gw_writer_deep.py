@@ -170,7 +170,7 @@ class TestRenderGWMainRoundtrip:
         # Kh anomaly: NEBK=1, element 5
         assert "1" in content  # NEBK
         assert "5" in content
-        assert "2.5000" in content
+        assert "5  2.5" in content
 
         # Return flow flag
         assert "IFLAGRF" in content

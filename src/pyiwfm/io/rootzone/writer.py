@@ -436,9 +436,9 @@ class RootZoneComponentWriter(TemplateWriter):
                 dests_uo = _dest_uo.get(elem_id, (1, 0)) if isinstance(_dest_uo, dict) else (1, 0)
                 dests_nv = _dest_nv.get(elem_id, (1, 0)) if isinstance(_dest_nv, dict) else (1, 0)
                 lines.append(
-                    f"   {elem_id:<6} {wp:>6.1f}     {fc:>4.2f}    {tn:>4.2f}"
-                    f"     {lam:>5.2f}      {k:>4.2f}  {kp:>4.1f}"
-                    f"    {rhc}     {cprise:>3.1f}     {irne}    {frne:.1f}"
+                    f"   {elem_id:<6} {wp:>10.6g}     {fc:>10.6g}    {tn:>10.6g}"
+                    f"     {lam:>10.6g}      {k:>12.8g}  {kp:>12.8g}"
+                    f"    {rhc}     {cprise:>10.6g}     {irne}    {frne:.8g}"
                     f"     {imsrc}       {dests_ag[0]}        {dests_ui[0]}"
                     f"           {dests_uo[0]}            {dests_nv[0]}"
                 )
@@ -446,18 +446,18 @@ class RootZoneComponentWriter(TemplateWriter):
                 _dests = getattr(rootzone, "surface_flow_destinations", {}) if rootzone else {}
                 dests = _dests.get(elem_id, (0, 0)) if isinstance(_dests, dict) else (0, 0)
                 lines.append(
-                    f"   {elem_id:<6} {wp:>6.1f}     {fc:>4.2f}    {tn:>4.2f}"
-                    f"     {lam:>5.2f}      {k:>4.2f}    {rhc}"
-                    f"     {cprise:>3.1f}     {irne}    {frne:.1f}"
+                    f"   {elem_id:<6} {wp:>10.6g}     {fc:>10.6g}    {tn:>10.6g}"
+                    f"     {lam:>10.6g}      {k:>12.8g}    {rhc}"
+                    f"     {cprise:>10.6g}     {irne}    {frne:.8g}"
                     f"     {imsrc}       {dests[0]}        {dests[1]}"
                 )
             else:
                 _dests = getattr(rootzone, "surface_flow_destinations", {}) if rootzone else {}
                 dests = _dests.get(elem_id, (0, 0)) if isinstance(_dests, dict) else (0, 0)
                 lines.append(
-                    f"   {elem_id:<6} {wp:>6.1f}     {fc:>4.2f}    {tn:>4.2f}"
-                    f"     {lam:>5.2f}      {k:>4.2f}    {rhc}"
-                    f"     {irne}    {frne:.1f}     {imsrc}"
+                    f"   {elem_id:<6} {wp:>10.6g}     {fc:>10.6g}    {tn:>10.6g}"
+                    f"     {lam:>10.6g}      {k:>12.8g}    {rhc}"
+                    f"     {irne}    {frne:.8g}     {imsrc}"
                     f"       {dests[0]}        {dests[1]}"
                 )
 

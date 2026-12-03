@@ -474,7 +474,7 @@ class GWComponentWriter(TemplateWriter):
         lines.append(f"     {cfg.kh_anomaly_time_unit:<24}/ TUNITH")
 
         for entry in cfg.kh_anomalies:
-            bk_str = "  ".join(f"{v:.4f}" for v in entry.kh_per_layer)
+            bk_str = "  ".join(f"{v:.8g}" for v in entry.kh_per_layer)
             lines.append(f"     {entry.element_id}  {bk_str}")
 
         # ── Return flows ──────────────────────────────────
@@ -773,6 +773,27 @@ class GWComponentWriter(TemplateWriter):
             if not nodes and gw is not None and gw.subsidence:
                 nodes = _nodes_from_layer_records(gw.subsidence)
             subs_config = subsidence_config_from_nodes(nodes)
+
+        if subs_config.ic_interbed_thick is not None and subs_config.ic_precompact_head is not None:
+            # The IC file is named in the main file: write it next to the
+            # main file (the source model's path may lie outside the output)
+            # and point the main file at it, relative to the simulation dir.
+            import dataclasses
+
+            from pyiwfm.io.groundwater.subsidence_writer import write_subsidence_ic
+
+            raw = subs_config._raw_ic_file or str(subs_config.ic_file or "")
+            name = Path(raw.replace("\\", "/")).name or "SubsidenceIC.dat"
+            subdir = self.config.gw_subdir
+            subs_config = dataclasses.replace(
+                subs_config, _raw_ic_file=(subdir + "\\" if subdir else "") + name
+            )
+            write_subsidence_ic(subs_config, self.config.gw_dir / name)
+        elif subs_config._raw_ic_file or subs_config.ic_file:
+            logger.warning(
+                "Subsidence IC file %s is named but its data were not read; it is not written",
+                subs_config._raw_ic_file or subs_config.ic_file,
+            )
 
         result = write_subsidence_main(subs_config, output_path)
         logger.info(f"Wrote subsidence file: {output_path}")
