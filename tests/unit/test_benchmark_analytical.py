@@ -14,6 +14,8 @@ import pytest
 
 from tests.integration.analytical import (
     bessel_k0,
+    dupuit_discharge,
+    dupuit_head,
     ferris_from_rest,
     ferris_periodic,
     hantush_drawdown,
@@ -22,6 +24,7 @@ from tests.integration.analytical import (
     stream_step_loss,
     stream_step_rise,
     theis_drawdown,
+    thiem_drawdown,
     two_aquifer_drawdown,
     two_aquifer_drawdown_volume,
 )
@@ -185,3 +188,28 @@ def test_stream_step_volume() -> None:
     rise = stream_step_rise(**STEP, conductance=c, x=xs, t=t)
     stored = 1e-3 * float(np.sum(0.5 * (rise[1:] + rise[:-1]) * np.diff(xs)))
     assert stored == pytest.approx(lost, rel=1e-4)
+
+
+def test_thiem_is_the_late_theis_difference() -> None:
+    """Thiem drawdown difference between two radii = Theis at late time."""
+    q, t_, s_ = 5e4, 1000.0, 1e-3
+    r1, r2 = 100.0, 1000.0
+    late = theis_drawdown(q, t_, s_, [r1, r2], 1e4)
+    steady = thiem_drawdown(q, t_, [r1, r2], radius=3000.0)
+    assert late[0] - late[1] == pytest.approx(steady[0] - steady[1], rel=1e-4)
+    assert thiem_drawdown(q, t_, 3000.0, radius=3000.0) == pytest.approx(0.0)
+
+
+def test_dupuit_ends_and_mass_balance() -> None:
+    h = dupuit_head([0.0, 2000.0], 100.0, 50.0, 2000.0, k=10.0, recharge=0.005)
+    np.testing.assert_allclose(h, [100.0, 50.0])
+    # q = -K h dh/dx matches dupuit_discharge
+    x, dx = 700.0, 1e-3
+    h0, h1 = dupuit_head([x, x + dx], 100.0, 50.0, 2000.0, k=10.0, recharge=0.005)
+    flux = -10.0 * h0 * (h1 - h0) / dx
+    assert flux == pytest.approx(
+        float(dupuit_discharge(x, 100.0, 50.0, 2000.0, 10.0, 0.005)), rel=1e-4
+    )
+    # outflow at the right minus inflow at the left = recharge
+    ends = dupuit_discharge([0.0, 2000.0], 100.0, 50.0, 2000.0, 10.0, 0.005)
+    assert ends[1] - ends[0] == pytest.approx(0.005 * 2000.0)

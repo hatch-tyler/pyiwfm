@@ -378,7 +378,8 @@ class TestPreProcessorWriterWriteStreamConfig:
     def test_write_stream_config_content(
         self, mock_model: MagicMock, config: PreProcessorFileConfig
     ) -> None:
-        """Test write_stream_config file content."""
+        """Test write_stream_config file content (v4.x layout)."""
+        config.stream_version = "4.0"
         writer = PreProcessorWriter(mock_model, config)
         path = writer.write_stream_config()
 

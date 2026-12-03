@@ -32,10 +32,13 @@ from pyiwfm.io.streams.writer import (
 
 
 def _bed_param_row(content: str) -> str:
-    """First data row of the stream bed parameter section (after FACTL)."""
+    """First data row of the stream bed parameter section (after FACTL and,
+    in v5.0, INTRCTYPE)."""
     lines = content.splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.rpartition("/")[2].split() == ["FACTL"])
-    return next(ln for ln in lines[start + 1 :] if ln.strip() and ln[0] not in "Cc*")
+    return next(
+        ln for ln in lines[start + 1 :] if ln.strip() and ln[0] not in "Cc*" and "/" not in ln
+    )
 
 
 def _mock_engine() -> MagicMock:
@@ -368,7 +371,7 @@ class TestNodeInitialConditionEdges:
         writer = StreamComponentWriter(model, config, template_engine=engine)
         path = writer.write_main()
         content = path.read_text()
-        assert "0.0000" in content
+        assert any(ln.split() == ["1", "0"] for ln in content.splitlines())
 
     def test_node_non_numeric_initial_condition(self, tmp_path: Path) -> None:
         """When initial_condition is not numeric, reset to 0.0."""
@@ -390,7 +393,7 @@ class TestNodeInitialConditionEdges:
         path = writer.write_main()
         content = path.read_text()
         # Should reset to 0.0
-        assert "0.0000" in content
+        assert any(ln.split() == ["1", "0"] for ln in content.splitlines())
 
 
 # =============================================================================

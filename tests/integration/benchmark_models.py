@@ -705,6 +705,145 @@ def build_stream_stage_model(case: StreamStageCase) -> IWFMModel:
 
 
 @dataclass
+class FloodWaveCase(StreamStageCase):
+    """Bank storage from a flood wave (Cooper & Rorabaugh 1963): the stream
+    stage rises and falls as ``H0 exp(-delta t) (1 - cos(2 pi t / tau))``
+    for ``tau`` days, through the streambed of :class:`StreamStageCase`.
+    The stage follows hourly inflow records through a linear rating (stage
+    above the bed proportional to flow), so it is constant over each hour;
+    the reference superposes Hall & Moench step responses on those hourly
+    stages."""
+
+    rise: float = 0.0
+    flood_height: float = 2.0  # ft, H0
+    decay: float = 1.0  # 1/day, delta
+    duration: float = 2.0  # days, tau
+    days: int = 6
+
+    def hourly_stages(self) -> NDArray[np.float64]:
+        """Stage above the initial head over each hour (the wave at mid-hour)."""
+        from tests.integration.analytical import flood_wave_stage
+
+        mid = (np.arange(self.days * 24) + 0.5) / 24.0
+        return flood_wave_stage(self.flood_height, self.decay, self.duration, mid)
+
+
+def build_flood_wave_model(case: FloodWaveCase) -> IWFMModel:
+    from pyiwfm.components.stream import StreamInflow, StreamRating
+
+    model = build_stream_stage_model(case)
+    streams = model.streams
+    assert streams is not None
+    d = case.stage_depth
+    linear = StreamRating(stages=np.array([0.0, 4.0 * d]), flows=np.array([0.0, 4.0 * case.inflow]))
+    for node in streams.nodes.values():
+        node.rating = linear
+    times = [case.start + timedelta(hours=k) for k in range(1, case.days * 24 + 1)]
+    rates = case.inflow * (d + case.hourly_stages()) / d
+    streams.inflows = [StreamInflow(stream_node=1, rates=rates, times=times, name="flood")]
+    model.name = "FloodWave"
+    return model
+
+
+@dataclass
+class ManningChannelCase:
+    """A stream (IWFM v5.0) in a rectangular channel of uniform slope, cut
+    off from the aquifer (zero bed conductivity). v5.0 routes flow through
+    a storage at every node (flow area x node length) with Manning outflow.
+
+    * Steady state: every node at Manning's normal depth for the inflow.
+    * After a step in inflow from ``q1`` to ``q2`` the reach stores
+      ``length x width x (y2 - y1)`` before its outflow is ``q2``: the
+      cumulative inflow minus outflow approaches that volume (the kinematic
+      wave's mean travel time ``L dA/dQ``), whatever the discretisation.
+    """
+
+    length: float = 10_000.0  # ft of stream
+    spacing: float = 500.0  # ft between stream nodes
+    slope: float = 0.001
+    width: float = 20.0  # ft, B0
+    n: float = 0.03  # IWFM's n: Q = A R^(2/3) S^(1/2) / n, ft and seconds
+    q1: float = 50.0  # cu.ft/s
+    q2: float = 100.0  # cu.ft/s
+    step_day: float = 1.0  # day of the step
+    days: int = 3
+    start: datetime = datetime(2000, 1, 1)
+
+    def depth(self, q: float) -> float:
+        from tests.integration.analytical import manning_normal_depth
+
+        return manning_normal_depth(q, self.width, 0.0, self.n, self.slope)
+
+    @property
+    def stored_volume(self) -> float:
+        """Extra storage of the reach at q2 over q1, cu.ft."""
+        return self.length * self.width * (self.depth(self.q2) - self.depth(self.q1))
+
+
+def build_manning_channel_model(case: ManningChannelCase) -> IWFMModel:
+    """The Manning channel along y = 0 of a one-element-wide strip; stream
+    hydrographs are stages (IHSQR = 1). Write with ``stream_version="5.0"``."""
+    from pyiwfm.components.stream import (
+        AppStream,
+        CrossSectionData,
+        StreamInflow,
+        StrmNode,
+        StrmReach,
+    )
+
+    mesh, xs = _strip(case.length, case.spacing)
+    top = 900.0
+    strat, gw = _one_layer(mesh, top, top - 100.0, 10.0, 1.0e-5, 0.1, top - 50.0)
+    strat.gs_elev[:] = 1_050.0  # above the stream bed
+    streams = AppStream(conductivity_time_unit="1DAY")
+    streams.hydrograph_output_type = 1  # stage
+    streams.ic_type = 1  # initial flows
+    streams.ic_time_unit = "1DAY"
+    ids = []
+    for i, x in enumerate(xs):
+        bed = 1_000.0 - case.slope * float(x)
+        streams.add_node(
+            StrmNode(
+                id=i + 1,
+                x=float(x),
+                y=0.0,
+                reach_id=1,
+                gw_node=i + 1,
+                bottom_elev=bed,
+                conductivity=1.0e-10,  # cut off (0 is written as the default 10)
+                bed_thickness=1.0,
+                cross_section=CrossSectionData(
+                    bottom_elev=bed, B0=case.width, s=0.0, n=case.n, max_flow_depth=20.0
+                ),
+                initial_condition=case.q1 * 86_400.0,
+            )
+        )
+        ids.append(i + 1)
+    streams.add_reach(
+        StrmReach(
+            id=1,
+            upstream_node=1,
+            downstream_node=ids[-1],
+            name="Channel",
+            nodes=ids,
+            outflow_destination=("boundary", 0),
+        )
+    )
+    n_steps = case.days * 24
+    times = [case.start + timedelta(hours=k) for k in range(1, n_steps + 1)]
+    rates = np.where(np.arange(1, n_steps + 1) <= case.step_day * 24, case.q1, case.q2) * 86_400.0
+    streams.add_inflow(StreamInflow(stream_node=1, rates=rates, times=times, name="upstream"))
+    return IWFMModel(
+        name="ManningChannel",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        streams=streams,
+        metadata=_metadata(case.start, case.days),
+    )
+
+
+@dataclass
 class StreamDepletionCase(TheisCase):
     """A well pumping a confined aquifer next to a straight stream.
 
@@ -1435,3 +1574,414 @@ def read_subsidence_hydrograph(model_dir: Path) -> NDArray[np.float64]:
             continue
         rows.append(float(line.split()[1]))
     return np.array(rows)
+
+
+def _one_layer(
+    mesh: AppGrid,
+    top: float,
+    bottom: float,
+    kh: float,
+    ss: float,
+    sy: float,
+    head: float | NDArray[np.float64],
+    confined: bool = True,
+) -> tuple[Stratigraphy, AppGW]:
+    """Stratigraphy and groundwater of a uniform one-layer aquifer. Confined:
+    a 50 ft confining unit above the layer (IWFM storage Ss * b); otherwise
+    the layer top is the ground surface (unconfined, storage Sy)."""
+    n = mesh.n_nodes
+    strat = Stratigraphy(
+        n_layers=1,
+        n_nodes=n,
+        gs_elev=np.full(n, top + (50.0 if confined else 0.0)),
+        top_elev=np.full((n, 1), top),
+        bottom_elev=np.full((n, 1), bottom),
+        active_node=np.ones((n, 1), dtype=bool),
+    )
+    gw = AppGW(n_nodes=n, n_layers=1, n_elements=mesh.n_elements)
+    ones = np.ones((n, 1))
+    gw.aquifer_params = AquiferParameters(
+        n_nodes=n,
+        n_layers=1,
+        kh=ones * kh,
+        kv=ones * kh,
+        specific_storage=ones * ss,
+        specific_yield=ones * sy,
+        aquitard_kv=ones * kh,
+    )
+    gw.heads = np.broadcast_to(np.asarray(head, dtype=float).reshape(-1, 1), (n, 1)).copy()
+    return strat, gw
+
+
+def _node_lookup(mesh: AppGrid) -> dict[tuple[float, float], int]:
+    return {(round(nd.x, 6), round(nd.y, 6)): nid for nid, nd in mesh.nodes.items()}
+
+
+def _metadata(start: datetime, days: int, unit: str = "HOUR", length: int = 1) -> dict:
+    return {
+        "start_date": start.isoformat(),
+        "end_date": (start + timedelta(days=days)).isoformat(),
+        "time_step_length": length,
+        "time_step_unit": unit,
+        "convergence_tolerance": 1e-6,
+    }
+
+
+@dataclass
+class ThiemCase:
+    """Steady radial flow to a well in a confined aquifer (Thiem 1906): the
+    edge nodes of a square mesh are held at the Thiem head for a circle of
+    radius ``radius``; inside, ``s = Q / (2 pi T) ln(R / r)``. Tiny storage
+    makes the flow steady within the first steps."""
+
+    kh: float = 10.0  # ft/day
+    thickness: float = 100.0  # ft -> T = 1000 ft^2/day
+    ss: float = 1.0e-8  # 1/ft
+    q: float = 50_000.0  # cu.ft/day
+    radius: float = 3_000.0  # ft, R (beyond the corners)
+    extent: float = 2_000.0  # ft, half-width of the mesh
+    spacing: float = 100.0  # ft
+    days: int = 1
+    observation_radii: tuple[float, ...] = (100.0, 200.0, 500.0, 1000.0, 1500.0)
+    start: datetime = datetime(2000, 1, 1)
+
+    @property
+    def transmissivity(self) -> float:
+        return self.kh * self.thickness
+
+
+def build_thiem_model(case: ThiemCase) -> IWFMModel:
+    """The Thiem problem; hydrographs ``R{r}`` east of the well."""
+    axis = np.arange(-case.extent, case.extent + case.spacing / 2, case.spacing)
+    mesh = quad_mesh(axis, axis)
+    top = 1000.0
+    h0 = top + 100.0
+    strat, gw = _one_layer(mesh, top, top - case.thickness, case.kh, case.ss, 0.1, h0)
+    edge = [
+        nid
+        for nid, nd in mesh.nodes.items()
+        if abs(abs(nd.x) - case.extent) < 1e-6 or abs(abs(nd.y) - case.extent) < 1e-6
+    ]
+    coef = case.q / (2.0 * math.pi * case.transmissivity)
+    edge_heads = [
+        h0 - coef * math.log(case.radius / math.hypot(mesh.nodes[n].x, mesh.nodes[n].y))
+        for n in edge
+    ]
+    lookup = _node_lookup(mesh)
+    gw.boundary_conditions = [
+        BoundaryCondition(id=1, bc_type="specified_head", nodes=edge, values=edge_heads, layer=1),
+        BoundaryCondition(
+            id=2,
+            bc_type="specified_flow",
+            nodes=[lookup[(0.0, 0.0)]],
+            values=[-case.q],
+            layer=1,
+        ),
+    ]
+    for r in case.observation_radii:
+        gw.hydrograph_locations.append(
+            HydrographLocation(node_id=lookup[(r, 0.0)], layer=1, x=r, y=0.0, name=f"R{int(r)}")
+        )
+    return IWFMModel(
+        name="Thiem",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata=_metadata(case.start, case.days),
+    )
+
+
+@dataclass
+class DupuitCase:
+    """Steady flow in an unconfined strip between two fixed heads, with
+    optional uniform recharge (Dupuit-Forchheimer): the saturated thickness
+    follows ``h^2 = h1^2 - (h1^2 - h2^2) x / L + (w / K) x (L - x)``.
+
+    The layer top is the ground surface (unconfined: IWFM's transmissivity
+    is K times the saturated thickness). A small Sy brings the strip to
+    steady state within the run (daily steps)."""
+
+    kh: float = 10.0  # ft/day
+    top: float = 200.0  # ft above the impervious base (at 0)
+    sy: float = 0.001
+    h_left: float = 100.0  # ft, at x = 0
+    h_right: float = 50.0  # ft, at x = length
+    recharge: float = 0.0  # ft/day
+    length: float = 2_000.0  # ft
+    spacing: float = 50.0  # ft, square elements one cell wide
+    days: int = 60
+    observation_x: tuple[float, ...] = (250.0, 500.0, 1000.0, 1500.0, 1750.0)
+    start: datetime = datetime(2000, 1, 1)
+
+
+def _strip(length: float, spacing: float) -> tuple[AppGrid, NDArray[np.float64]]:
+    xs = np.arange(0.0, length + spacing / 2, spacing)
+    return quad_mesh(xs, np.array([0.0, spacing])), xs
+
+
+def _areal_recharge(mesh: AppGrid, gw: AppGW, rate: float) -> None:
+    """Uniform recharge *rate* (ft/day) on every element: element pumping
+    with a negative rate, one column shared by element area."""
+    from pyiwfm.components.groundwater import ElementPumping
+
+    for eid in sorted(mesh.elements):
+        gw.element_pumping.append(
+            ElementPumping(
+                element_id=eid,
+                layer=1,
+                pump_rate=-rate * float(mesh.elements[eid].area),
+                pump_column=1,
+                pump_fraction=1.0,
+                dist_method=1,
+                layer_factors=[1.0],
+                dest_type=0,
+            )
+        )
+
+
+def build_dupuit_model(case: DupuitCase) -> IWFMModel:
+    """The Dupuit problem; hydrographs ``X{x}`` on y = 0."""
+    mesh, xs = _strip(case.length, case.spacing)
+    nx = len(xs)
+    start_heads = np.tile(np.interp(xs, [0.0, case.length], [case.h_left, case.h_right]), 2)
+    strat, gw = _one_layer(
+        mesh, case.top, 0.0, case.kh, 1.0e-6, case.sy, start_heads, confined=False
+    )
+    gw.boundary_conditions = [
+        BoundaryCondition(
+            id=1,
+            bc_type="specified_head",
+            nodes=[1, nx + 1, nx, 2 * nx],
+            values=[case.h_left, case.h_left, case.h_right, case.h_right],
+            layer=1,
+        )
+    ]
+    if case.recharge:
+        _areal_recharge(mesh, gw, case.recharge)
+    for x in case.observation_x:
+        i = int(round(x / case.spacing))
+        gw.hydrograph_locations.append(
+            HydrographLocation(node_id=i + 1, layer=1, x=float(xs[i]), y=0.0, name=f"X{int(x)}")
+        )
+    return IWFMModel(
+        name="Dupuit",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata=_metadata(case.start, case.days, "DAY"),
+    )
+
+
+@dataclass
+class ImageWellCase(TheisCase):
+    """A well at ``distance`` from a straight boundary of a confined
+    aquifer: Theis plus an image well across the boundary, pumping
+    (no-flow boundary: the mesh edge) or injecting (fixed-head boundary)."""
+
+    distance: float = 500.0  # ft, well to boundary (x = -distance)
+    boundary: str = "no_flow"  # or "head"
+    extent: float = 6_000.0
+    days: int = 3
+    observation_points: tuple[tuple[float, float], ...] = (
+        (-400.0, 0.0),
+        (-200.0, 0.0),
+        (200.0, 0.0),
+        (500.0, 0.0),
+        (1000.0, 0.0),
+        (0.0, 500.0),
+        (-300.0, 400.0),
+    )
+
+    def drawdown(self, x: float, y: float, t: float) -> float:
+        from tests.integration.analytical import theis_drawdown
+
+        sign = 1.0 if self.boundary == "no_flow" else -1.0
+        r1 = math.hypot(x, y)
+        r2 = math.hypot(x + 2.0 * self.distance, y)
+        s1 = theis_drawdown(self.q, self.transmissivity, self.storativity, r1, t)
+        s2 = theis_drawdown(self.q, self.transmissivity, self.storativity, r2, t)
+        return float(s1[0] + sign * s2[0])
+
+
+def build_image_well_model(case: ImageWellCase) -> IWFMModel:
+    """A well near a boundary; hydrographs ``P{i}`` at the observation points."""
+    xs = np.arange(-case.distance, case.extent + case.first_spacing / 2, case.first_spacing)
+    ys = np.arange(-case.extent, case.extent + case.first_spacing / 2, case.first_spacing)
+    mesh = quad_mesh(xs, ys)
+    top = 1000.0
+    h0 = top + 100.0
+    strat, gw = _one_layer(mesh, top, top - case.thickness, case.kh, case.ss, 0.1, h0)
+    lookup = _node_lookup(mesh)
+    gw.boundary_conditions = [
+        BoundaryCondition(
+            id=1,
+            bc_type="specified_flow",
+            nodes=[lookup[(0.0, 0.0)]],
+            values=[-case.q],
+            layer=1,
+        )
+    ]
+    if case.boundary == "head":
+        west = [lookup[(round(-case.distance, 6), round(float(y), 6))] for y in ys]
+        gw.boundary_conditions.append(
+            BoundaryCondition(
+                id=2, bc_type="specified_head", nodes=west, values=[h0] * len(west), layer=1
+            )
+        )
+    for i, (x, y) in enumerate(case.observation_points, start=1):
+        gw.hydrograph_locations.append(
+            HydrographLocation(node_id=lookup[(x, y)], layer=1, x=x, y=y, name=f"P{i}")
+        )
+    return IWFMModel(
+        name="ImageWell",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata=_metadata(case.start, case.days),
+    )
+
+
+@dataclass
+class RecoveryCase(TheisCase):
+    """Theis pumping for ``pump_days``, then recovery (Theis 1935 / Cooper &
+    Jacob 1946): residual drawdown ``s' = s_Theis(t') - s_Theis(t' - tp)``,
+    t' the time since pumping began. The well is a specified flow from a
+    time-series column (hourly records).
+
+    Pumping starts with the second hour: IWFM gets the first time step of a
+    time-series specified flow wrong (KNOWN_IWFM_BUGS["ts-flow-bc-first-step"]).
+    """
+
+    pump_days: float = 2.0
+    days: int = 5
+    delay_hours: int = 1
+
+    def drawdown(self, r: float, t: float) -> float:
+        """Exact drawdown at *r* and *t* days after the start of the run."""
+        from tests.integration.analytical import theis_drawdown
+
+        s = 0.0
+        for begin, sign in (
+            (self.delay_hours / 24.0, 1.0),
+            (self.delay_hours / 24.0 + self.pump_days, -1.0),
+        ):
+            if t > begin:
+                s += sign * float(
+                    theis_drawdown(self.q, self.transmissivity, self.storativity, r, t - begin)[0]
+                )
+        return s
+
+
+def ts_flow_rates(n_steps: int, q: float, first: int, last: int) -> NDArray[np.float64]:
+    """Hourly specified-flow records: -q for steps first..last (1-based)."""
+    k = np.arange(1, n_steps + 1)
+    return np.where((k >= first) & (k <= last), -q, 0.0)
+
+
+def build_recovery_model(case: RecoveryCase) -> tuple[IWFMModel, NDArray[np.float64]]:
+    from pyiwfm.components.groundwater import BCTimeSeries
+
+    model, ray = build_theis_model(case)
+    gw = model.groundwater
+    assert gw is not None
+    gw.boundary_conditions[0].ts_column = 1
+    n_steps = case.days * 24
+    times = [case.start + timedelta(hours=k) for k in range(1, n_steps + 1)]
+    first = case.delay_hours + 1
+    rates = ts_flow_rates(n_steps, case.q, first, first - 1 + int(case.pump_days * 24))
+    gw.bc_time_series = BCTimeSeries(times=times, values=rates[:, None])
+    model.name = "Recovery"
+    return model, ray
+
+
+def build_ts_flow_model(q: float = 10_000.0) -> IWFMModel:
+    """A small confined model (no other boundary conditions) whose well
+    pumps *q* every hour of one day from a time-series specified flow (BC
+    file time unit 1DAY, hourly steps)."""
+    from pyiwfm.components.groundwater import BCTimeSeries
+
+    case = ThiemCase(extent=1_000.0, ss=1.0e-5, q=q, observation_radii=(100.0,))
+    model = build_thiem_model(case)
+    gw = model.groundwater
+    assert gw is not None
+    well = gw.boundary_conditions[1]
+    well.ts_column = 1
+    gw.boundary_conditions = [well]  # no fixed heads: the budget's boundary flow is the well
+    times = [case.start + timedelta(hours=k) for k in range(1, 25)]
+    gw.bc_time_series = BCTimeSeries(times=times, values=ts_flow_rates(24, q, 1, 24)[:, None])
+    model.name = "TSFlow"
+    return model
+
+
+@dataclass
+class DrainCase:
+    """Parallel tile drains on the impervious base of an unconfined aquifer
+    under uniform recharge (Hooghoudt / Donnan): half the spacing between
+    two drains, drain at x = 0, divide at x = L/2 (no flow). Between drain
+    and divide ``h^2 = hd^2 + (w / K) x (L - x)``, hd the head at the drain
+    line, raised above the drain elevation by the drain's conductance:
+    ``hd = elevation + w (L / 2) width / (2 C)`` (two drain nodes)."""
+
+    kh: float = 10.0  # ft/day
+    top: float = 100.0  # ft above the impervious base (unconfined)
+    sy: float = 0.001
+    recharge: float = 0.01  # ft/day
+    drain_spacing: float = 1_000.0  # ft, L
+    drain_elevation: float = 20.0  # ft above the base
+    conductance: float = 50.0  # ft^2/day per drain node
+    spacing: float = 25.0  # ft, square elements one cell wide
+    days: int = 60
+    observation_x: tuple[float, ...] = (0.0, 100.0, 250.0, 500.0)
+    start: datetime = datetime(2000, 1, 1)
+
+    @property
+    def drain_head(self) -> float:
+        inflow = self.recharge * (self.drain_spacing / 2.0) * self.spacing
+        return self.drain_elevation + inflow / (2.0 * self.conductance)
+
+    def head(self, x: NDArray[np.float64] | float) -> NDArray[np.float64]:
+        x = np.asarray(x, dtype=float)
+        return np.sqrt(self.drain_head**2 + self.recharge / self.kh * x * (self.drain_spacing - x))
+
+
+def build_drain_model(case: DrainCase) -> IWFMModel:
+    """The drain problem; tile drains at the two x = 0 nodes, hydrographs
+    ``X{x}`` on y = 0."""
+    from pyiwfm.components.groundwater import TileDrain
+
+    mesh, xs = _strip(case.drain_spacing / 2.0, case.spacing)
+    nx = len(xs)
+    strat, gw = _one_layer(
+        mesh,
+        case.top,
+        0.0,
+        case.kh,
+        1.0e-6,
+        case.sy,
+        case.drain_elevation + 5.0,
+        confined=False,
+    )
+    for i, node in enumerate((1, nx + 1), start=1):
+        # TileDrain.element holds the GW node (IWFM's NODEDR)
+        gw.add_tile_drain(
+            TileDrain(
+                id=i,
+                element=node,
+                elevation=case.drain_elevation,
+                conductance=case.conductance,
+                destination_type="outside",
+            )
+        )
+    _areal_recharge(mesh, gw, case.recharge)
+    for x in case.observation_x:
+        i = int(round(x / case.spacing))
+        gw.hydrograph_locations.append(
+            HydrographLocation(node_id=i + 1, layer=1, x=float(xs[i]), y=0.0, name=f"X{int(x)}")
+        )
+    return IWFMModel(
+        name="Drains",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata=_metadata(case.start, case.days, "DAY"),
+    )

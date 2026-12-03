@@ -479,3 +479,116 @@ def stream_step_loss(
     nu = transmissivity / storativity
     h = conductance / transmissivity
     return conductance * rise * erfcx(h * math.sqrt(nu * t))
+
+
+def thiem_drawdown(
+    q: float, transmissivity: float, r: ArrayLike, radius: float
+) -> NDArray[np.float64]:
+    """Thiem (1906): steady drawdown at *r* from a well pumping *q* from a
+    confined aquifer whose head is fixed at radius *radius*,
+    ``s = Q / (2 pi T) ln(R / r)``."""
+    r = np.asarray(r, dtype=float)
+    return q / (2.0 * math.pi * transmissivity) * np.log(radius / r)
+
+
+def dupuit_head(
+    x: ArrayLike,
+    h_left: float,
+    h_right: float,
+    length: float,
+    k: float = 1.0,
+    recharge: float = 0.0,
+) -> NDArray[np.float64]:
+    """Dupuit-Forchheimer: steady saturated thickness of an unconfined
+    aquifer between heads *h_left* (x = 0) and *h_right* (x = *length*),
+    both above an impervious base at 0, with uniform *recharge*,
+    ``h^2 = h1^2 - (h1^2 - h2^2) x / L + (w / K) x (L - x)``."""
+    x = np.asarray(x, dtype=float)
+    h2 = h_left**2 - (h_left**2 - h_right**2) * x / length + recharge / k * x * (length - x)
+    return np.sqrt(h2)
+
+
+def dupuit_discharge(
+    x: ArrayLike,
+    h_left: float,
+    h_right: float,
+    length: float,
+    k: float,
+    recharge: float = 0.0,
+) -> NDArray[np.float64]:
+    """Flow per unit width in +x of :func:`dupuit_head`,
+    ``q = K (h1^2 - h2^2) / (2 L) - w (L / 2 - x)``."""
+    x = np.asarray(x, dtype=float)
+    return k * (h_left**2 - h_right**2) / (2.0 * length) - recharge * (length / 2.0 - x)
+
+
+def flood_wave_stage(
+    height: float, decay: float, duration: float, t: ArrayLike
+) -> NDArray[np.float64]:
+    """Cooper & Rorabaugh (1963) flood wave: stage rise
+    ``H0 exp(-delta t) (1 - cos(2 pi t / tau))`` for ``0 <= t <= tau``, 0 after."""
+    t = np.asarray(t, dtype=float)
+    wave = height * np.exp(-decay * t) * (1.0 - np.cos(2.0 * math.pi * t / duration))
+    return np.where((t >= 0.0) & (t <= duration), wave, 0.0)
+
+
+def stream_stage_steps_rise(
+    stages: ArrayLike,
+    step: float,
+    transmissivity: float,
+    storativity: float,
+    conductance: float,
+    x: ArrayLike,
+    t: float,
+) -> NDArray[np.float64]:
+    """Head rise for a stage held at ``stages[k]`` (above the initial head)
+    during ``(k step, (k+1) step]``: :func:`stream_step_rise` superposed
+    over the stage changes (exact for a stage constant over each step)."""
+    jumps = np.diff(np.concatenate([[0.0], np.asarray(stages, dtype=float)]))
+    total = np.zeros(np.atleast_1d(np.asarray(x, dtype=float)).shape)
+    for k, dh in enumerate(jumps):
+        begin = k * step
+        if dh != 0.0 and t > begin + 1e-12:
+            total += stream_step_rise(dh, transmissivity, storativity, conductance, x, t - begin)
+    return total
+
+
+def stream_stage_steps_loss(
+    stages: ArrayLike,
+    step: float,
+    transmissivity: float,
+    storativity: float,
+    conductance: float,
+    t: float,
+) -> float:
+    """Stream loss per unit length for :func:`stream_stage_steps_rise`."""
+    jumps = np.diff(np.concatenate([[0.0], np.asarray(stages, dtype=float)]))
+    total = 0.0
+    for k, dh in enumerate(jumps):
+        begin = k * step
+        if dh != 0.0 and t > begin + 1e-12:
+            total += stream_step_loss(dh, transmissivity, storativity, conductance, t - begin)
+    return total
+
+
+def manning_flow(depth: float, width: float, side: float, n: float, slope: float) -> float:
+    """IWFM stream v5.0 flow (Manning, no 1.486: n in the model's length
+    unit and seconds) of a trapezoidal channel of bottom *width* and inverse
+    side gradient *side*, in length^3 per second."""
+    area = depth * (width + side * depth)
+    wetted = width + 2.0 * depth * math.sqrt(1.0 + side * side)
+    return area * (area / wetted) ** (2.0 / 3.0) * math.sqrt(slope) / n
+
+
+def manning_normal_depth(q: float, width: float, side: float, n: float, slope: float) -> float:
+    """Depth at which :func:`manning_flow` carries *q* (bisection)."""
+    lo, hi = 0.0, 1.0
+    while manning_flow(hi, width, side, n, slope) < q:
+        hi *= 2.0
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if manning_flow(mid, width, side, n, slope) < q:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)

@@ -378,7 +378,7 @@ class StreamComponentWriter(TemplateWriter):
         content = self._render_header_and_paths(has_inflows, has_diversions, has_bypasses)
 
         # Hydrograph output section
-        content += self._render_hydrograph_section(stream_nodes, n_stream_nodes)
+        content += self._render_hydrograph_section(stream_nodes, n_stream_nodes, streams)
 
         # Stream node budget section
         content += self._render_node_budget_section(stream_nodes, n_stream_nodes, streams)
@@ -386,8 +386,9 @@ class StreamComponentWriter(TemplateWriter):
         # Stream bed parameters (version-dependent columns)
         content += self._render_bed_params_section(stream_nodes, streams, version)
 
-        # Hydraulic disconnection
-        content += self._render_disconnection(streams)
+        # Hydraulic disconnection (v5.0: in the bed parameter block)
+        if version < (5, 0):
+            content += self._render_disconnection(streams)
 
         # v5.0 cross-section data and initial conditions
         if version >= (5, 0):
@@ -434,8 +435,14 @@ class StreamComponentWriter(TemplateWriter):
 
         return self._engine.render_template(template_name, **context)
 
-    def _render_hydrograph_section(self, stream_nodes: list[int], n_stream_nodes: int) -> str:
-        """Render hydrograph output section."""
+    def _render_hydrograph_section(
+        self, stream_nodes: list[int], n_stream_nodes: int, streams: AppStream | None = None
+    ) -> str:
+        """Render hydrograph output section (IHSQR from
+        ``streams.hydrograph_output_type``: 0 flow, 1 stage, 2 both)."""
+        ihsqr = getattr(streams, "hydrograph_output_type", 0) if streams is not None else 0
+        if not isinstance(ihsqr, int) or ihsqr not in (0, 1, 2):
+            ihsqr = 0
         content = f"""C*******************************************************************************
 C                       Stream Flow Hydrograph Output Data
 C
@@ -443,7 +450,7 @@ C------------------------------------------------------------------------------
 C   VALUE                         DESCRIPTION
 C------------------------------------------------------------------------------
     {n_stream_nodes:<10}                    / NOUTR
-    0                             / IHSQR
+    {ihsqr}                             / IHSQR
     {self.config.flow_factor:<14}           / FACTVROU
     {self.config.flow_unit:<14}             / UNITVROU
     {self.config.length_factor:<14}           / FACTLTOU
@@ -546,6 +553,13 @@ C-------------------------------------------------------------------------------
         else:
             col_header = "C      IR      WETPR     IRGW   CSTRM   DSTRM"
 
+        # v5.0: INTRCTYPE is the 4th line of this block (IWFM reads the
+        # block's 3 or 4 lines at once); v4.x has it after the rows
+        intrc_line = (
+            f"     {self._interaction_type(streams)}                            / INTRCTYPE\n"
+            if is_v50_plus
+            else ""
+        )
         content = f"""C*******************************************************************************
 C                       Stream Bed Parameters
 C
@@ -555,7 +569,7 @@ C------------------------------------------------------------------------------
     {factk}                   / FACTK
     {tunitsk}                  / TUNITSK
     {factl}                   / FACTL
-C------------------------------------------------------------------------------
+{intrc_line}C------------------------------------------------------------------------------
 {col_header}
 C------------------------------------------------------------------------------
 """
@@ -604,8 +618,7 @@ C------------------------------------------------------------------------------
 
         return content
 
-    def _render_disconnection(self, streams: AppStream | None) -> str:
-        """Render hydraulic disconnection type."""
+    def _interaction_type(self, streams: AppStream | None) -> int:
         intrc = self.config.interaction_type
         if streams is not None:
             try:
@@ -614,6 +627,11 @@ C------------------------------------------------------------------------------
                     intrc = model_intrc
             except AttributeError:
                 pass
+        return intrc
+
+    def _render_disconnection(self, streams: AppStream | None) -> str:
+        """Render hydraulic disconnection type (v4.x: after the bed rows)."""
+        intrc = self._interaction_type(streams)
         return f"""C*******************************************************************************
 C                Hydraulic Disconnection for Stream-Aquifer Interaction
 C
@@ -661,10 +679,12 @@ C------------------------------------------------------------------------------
                 except AttributeError:
                     pass
             if cs is not None:
+                # Full precision: IWFM takes the bed slope from the bottom
+                # elevations (2 decimals rounded small drops away)
                 content += (
-                    f"     {node_id:<6}  {cs.bottom_elev:>10.2f}"
-                    f"  {cs.B0:>8.2f}  {cs.s:>6.3f}  {cs.n:>6.4f}"
-                    f"  {cs.max_flow_depth:>8.2f}\n"
+                    f"     {node_id:<6}  {cs.bottom_elev:>14.6f}"
+                    f"  {cs.B0:>12.6g}  {cs.s:>10.6g}  {cs.n:>10.6g}"
+                    f"  {cs.max_flow_depth:>10.6g}\n"
                 )
             else:
                 content += f"     {node_id:<6}        0.00      0.00   0.000  0.0400     10.00\n"
@@ -676,6 +696,9 @@ C------------------------------------------------------------------------------
         ic_time_unit = self.config.ic_time_unit or "1day"
         ic_factor = self.config.ic_factor
         if streams is not None:
+            model_ic_unit = getattr(streams, "ic_time_unit", "")
+            if isinstance(model_ic_unit, str) and model_ic_unit:
+                ic_time_unit = model_ic_unit
             try:
                 model_ic_type = streams.ic_type
                 if isinstance(model_ic_type, int) and model_ic_type != 0:
@@ -711,7 +734,7 @@ C------------------------------------------------------------------------------
                     pass
                 if not isinstance(ic, (int, float)):
                     ic = 0.0
-            content += f"     {node_id:<6}    {ic:>10.4f}\n"
+            content += f"     {node_id:<6}    {ic:>16.8g}\n"
         return content
 
     def _render_evaporation(self, streams: AppStream | None, stream_nodes: list[int]) -> str:

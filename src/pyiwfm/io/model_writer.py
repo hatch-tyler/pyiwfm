@@ -481,6 +481,9 @@ class CompleteModelWriter:
             binary_output_file=self.config.get_relative_path(
                 "preprocessor_main", "preprocessor_bin"
             ),
+            # The preprocessor's stream file layout must match the stream
+            # main file's version (v5.0 has no rating tables)
+            stream_version=self.config.stream_version,
         )
 
         # Handle nodes/elements/stratigraphy in different dirs than PP main

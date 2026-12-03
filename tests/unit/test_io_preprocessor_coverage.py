@@ -282,9 +282,9 @@ class TestPreProcessorWriterClass:
         assert "AQF_L1" in content
 
     def test_write_stream_config(self, tmp_path: Path) -> None:
-        """Test write_stream_config with streams."""
+        """Test write_stream_config with streams (v4.x layout)."""
         model = _make_mock_model(has_streams=True)
-        config = PreProcessorFileConfig(output_dir=tmp_path)
+        config = PreProcessorFileConfig(output_dir=tmp_path, stream_version="4.2")
         writer = PreProcessorWriter(model, config)
 
         filepath = writer.write_stream_config()
@@ -295,6 +295,17 @@ class TestPreProcessorWriterClass:
         assert "STREAM CONFIGURATION FILE" in content
         assert "/ NRH" in content
         assert "/ NRTB" in content
+        assert "/ NSTRPINT" in content
+
+    def test_write_stream_config_v50(self, tmp_path: Path) -> None:
+        """v5.0: no NRTB and no rating tables."""
+        model = _make_mock_model(has_streams=True)
+        config = PreProcessorFileConfig(output_dir=tmp_path, stream_version="5.0")
+        content = PreProcessorWriter(model, config).write_stream_config().read_text()
+        assert content.startswith("#5.0")
+        assert "/ NRH" in content
+        assert "NRTB" not in content
+        assert "FACTLT" not in content
         assert "/ NSTRPINT" in content
 
     def test_write_stream_config_no_streams(self, tmp_path: Path) -> None:

@@ -186,11 +186,10 @@ class TestStreamMainFileReaderV50:
             1.0                                 / FACTK
             1DAY                                / TUNITSK
             1.0                                 / FACTL
+            1
             C  IR  CSTRM  DSTRM  (v5.0 = 3 cols)
             1   0.01   0.5
             2   0.02   0.6
-            C ---- INTRCTYPE ----
-            1
             C ---- cross-section data (v5.0) ----
             1.0                                 / FACTN
             1.0                                 / FACTLT
@@ -756,8 +755,8 @@ class TestStreamMainFileReaderCrossSection:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             bad_factn
             """,
         )
@@ -785,8 +784,8 @@ class TestStreamMainFileReaderCrossSection:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             bad_factlt
             1   100.0   5.0   2.0   0.035   10.0
@@ -820,8 +819,8 @@ class TestStreamMainFileReaderCrossSection:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -861,8 +860,8 @@ class TestStreamMainFileReaderInitialConditions:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -894,8 +893,8 @@ class TestStreamMainFileReaderInitialConditions:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -930,8 +929,8 @@ class TestStreamMainFileReaderInitialConditions:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -969,8 +968,8 @@ class TestStreamMainFileReaderInitialConditions:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0

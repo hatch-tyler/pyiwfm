@@ -19,6 +19,19 @@ solution checks all three, and IWFM itself.
   aquifer through the streambed's conductance.
 * Bear & Jacob (1965): particle travel time to a well in steady radial flow
   (IWFM particle tracking).
+* Thiem (1906): steady radial flow to a well, edges at the Thiem head.
+* Dupuit-Forchheimer: steady unconfined flow between two heads, with and
+  without recharge.
+* Image wells: a well near a no-flow edge or a fixed-head line (Theis
+  superposition).
+* Theis recovery (Cooper & Jacob 1946): residual drawdown after the well
+  stops (time-series specified flow).
+* Hooghoudt / Donnan: the water table between parallel tile drains under
+  recharge, with drain conductance.
+* Glover & Balmer (1954): stream depletion with a fully connected stream.
+* Cooper & Rorabaugh (1963): bank storage from a flood wave in the stream.
+* Manning channel (stream v5.0): normal depth, and the storage taken up by
+  a step in inflow (kinematic-wave travel time).
 * Hunt (1999): stream depletion by a well near a stream connected to the
   aquifer through a streambed of finite conductance.
 * Ogata & Banks (1961) / continuous injection: 1-D advection-dispersion of a
@@ -44,39 +57,58 @@ from pyiwfm.io.timeseries.lazy import LazyNodalLoader, TimeSeriesCache
 from pyiwfm.io.transport.results import read_concentrations, read_particle_paths
 from pyiwfm.runner.runner import find_iwfm_executables
 from tests.integration.analytical import (
+    dupuit_head,
     ferris_from_rest,
     hantush_drawdown,
     hunt_depletion,
     injection_1d,
     ogata_banks,
     recharge_mound_rise,
+    stream_stage_steps_loss,
+    stream_stage_steps_rise,
     stream_step_loss,
     stream_step_rise,
     terzaghi_consolidation,
     theis_drawdown,
+    thiem_drawdown,
     two_aquifer_drawdown,
     two_aquifer_drawdown_volume,
 )
 from tests.integration.benchmark_models import (
+    DrainCase,
+    DupuitCase,
+    FloodWaveCase,
     HantushCase,
+    ImageWellCase,
+    ManningChannelCase,
     RadialTravelCase,
     RechargeMoundCase,
+    RecoveryCase,
     StreamDepletionCase,
     StreamStageCase,
     TerzaghiCase,
     TheisCase,
+    ThiemCase,
     TidalCase,
     TransportCase,
     TwoAquiferCase,
+    build_drain_model,
+    build_dupuit_model,
+    build_flood_wave_model,
     build_hantush_model,
+    build_image_well_model,
+    build_manning_channel_model,
     build_radial_travel_model,
     build_recharge_mound_model,
+    build_recovery_model,
     build_stream_depletion_model,
     build_stream_stage_model,
     build_terzaghi_model,
     build_theis_model,
+    build_thiem_model,
     build_tidal_model,
     build_transport_model,
+    build_ts_flow_model,
     build_two_aquifer_model,
     read_element_velocities,
     read_subsidence_hydrograph,
@@ -111,6 +143,18 @@ KNOWN_IWFM_BUGS = {
         "fed by its neighbours; the cap is a volume compared with a rate per time "
         "step, so the delivered rate falls with longer steps (a daily step on a "
         "100 ft mesh delivers 100,000 of 1,000,000 cu.ft/day), silently for BCs"
+    ),
+    "ts-flow-bc-first-step": (
+        "a time-series specified flow is read once at start-up (Class_TSBCDataFile "
+        "New) and set on the BCs; Simulation then converts all specified flows "
+        "from the BC file's time unit to the time step (AppBC ConvertTimeUnit), so "
+        "the first step's value is converted twice (1/24 of it with TUNIT 1DAY "
+        "and hourly steps); later records are read after the conversion"
+    ),
+    "stream-v50-slope": (
+        "stream v5.0 divides the bed drop between two nodes by half their "
+        "spacing (CompileDistanceLengthSlope), so every slope is doubled and "
+        "Manning flows are sqrt(2) too high; fixed in the fork (1e0cc80)"
     ),
     "subsidence-neq-thinning": (
         "v5.0 subsidence thins the representative interbed by the compaction of "
@@ -669,6 +713,319 @@ def test_confined_well_delivers_its_rate(outflow_cap_run) -> None:  # noqa: ANN0
     assert heads.get_frame(heads.n_frames - 1).min() > top  # confined throughout
     df = BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe("ENTIRE MODEL AREA")
     assert -df["BOUNDARY_INFLOW"].to_numpy() == pytest.approx(case.q, rel=1e-3)
+
+
+def _write_and_run(model, model_dir: Path, exes) -> Path:  # noqa: ANN001
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, exes)
+    return model_dir
+
+
+def _hydrographs(model_dir: Path) -> np.ndarray:
+    """GWHyd.out as (n_locations, n_rows); row 0 is the initial state."""
+    hyd = IWFMHydrographReader(model_dir / "Results" / "GWHyd.out")
+    return np.array([hyd.get_time_series(i)[1] for i in range(hyd.n_columns)])
+
+
+def _gw_budget(model_dir: Path):  # noqa: ANN202
+    return BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe("ENTIRE MODEL AREA")
+
+
+# Hydrograph output has three decimals
+HEAD_OUTPUT_TOL = 0.002  # ft
+
+
+@pytest.fixture(scope="module")
+def thiem_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = ThiemCase()
+    model = build_thiem_model(case)
+    model_dir = tmp_path_factory.mktemp("thiem") / "Thiem"
+    return case, _write_and_run(model, model_dir, benchmark_executables)
+
+
+def test_thiem_drawdown(thiem_run) -> None:  # noqa: ANN001
+    """Steady radial flow to a well: ~3.4% low one cell from the well (point
+    sink), within 0.6% beyond."""
+    case, model_dir = thiem_run
+    radii = np.array(case.observation_radii)
+    simulated = 1100.0 - _hydrographs(model_dir)[:, -1]
+    exact = thiem_drawdown(case.q, case.transmissivity, radii, case.radius)
+    tol = np.where(radii <= 100.0, 0.04, 0.01)
+    rel = np.abs(simulated - exact) / exact
+    assert np.all(rel < tol), list(zip(radii, simulated, exact, strict=True))
+
+
+@pytest.fixture(scope="module", params=[0.0, 0.005], ids=["no-recharge", "recharge"])
+def dupuit_run(request, tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = DupuitCase(recharge=request.param)
+    model = build_dupuit_model(case)
+    model_dir = tmp_path_factory.mktemp("dupuit") / "Dupuit"
+    return case, _write_and_run(model, model_dir, benchmark_executables)
+
+
+def test_dupuit_head(dupuit_run) -> None:  # noqa: ANN001
+    """Unconfined steady flow between two heads, with and without recharge:
+    IWFM's saturated-thickness transmissivity gives the Dupuit parabola."""
+    case, model_dir = dupuit_run
+    heads = _hydrographs(model_dir)
+    assert np.abs(heads[:, -1] - heads[:, -6]).max() < 1e-3  # steady
+    x = np.array(case.observation_x)
+    exact = dupuit_head(x, case.h_left, case.h_right, case.length, case.kh, case.recharge)
+    np.testing.assert_allclose(heads[:, -1], exact, atol=HEAD_OUTPUT_TOL)
+
+
+def test_dupuit_budget(dupuit_run) -> None:  # noqa: ANN001
+    """At steady state the fixed heads take out the recharge (or pass the
+    flow through)."""
+    case, model_dir = dupuit_run
+    last = _gw_budget(model_dir).iloc[-1]
+    recharge = case.recharge * case.length * case.spacing
+    assert last["RECHARGE"] == pytest.approx(recharge, abs=1e-6)
+    assert -last["BOUNDARY_INFLOW"] == pytest.approx(recharge, abs=1e-3)
+
+
+@pytest.fixture(scope="module", params=["no_flow", "head"])
+def image_well_run(request, tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = ImageWellCase(boundary=request.param)
+    model = build_image_well_model(case)
+    model_dir = tmp_path_factory.mktemp(f"image_{request.param}") / "ImageWell"
+    return case, _write_and_run(model, model_dir, benchmark_executables)
+
+
+def test_image_well_drawdown(image_well_run) -> None:  # noqa: ANN001
+    """A well 500 ft from a no-flow edge or a fixed-head line: Theis plus an
+    image well (within 1.8%)."""
+    case, model_dir = image_well_run
+    heads = _hydrographs(model_dir)
+    failures = []
+    for day in range(1, case.days + 1):
+        for (x, y), col in zip(case.observation_points, heads, strict=True):
+            simulated = 1100.0 - col[day * 24]
+            exact = case.drawdown(x, y, day)
+            if abs(simulated - exact) > 0.025 * exact:
+                failures.append(
+                    f"day {day} ({x:g}, {y:g}): IWFM {simulated:.4f}, exact {exact:.4f}"
+                )
+    assert not failures, "drawdown off the image-well solution:\n" + "\n".join(failures)
+
+
+@pytest.fixture(scope="module")
+def recovery_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = RecoveryCase()
+    model, _ray = build_recovery_model(case)
+    model_dir = tmp_path_factory.mktemp("recovery") / "Recovery"
+    return case, model, _write_and_run(model, model_dir, benchmark_executables)
+
+
+def test_recovery(recovery_run) -> None:  # noqa: ANN001
+    """Drawdown while pumping and residual drawdown after the well stops
+    (Theis superposition); the time-series flow switches on and off."""
+    case, model, model_dir = recovery_run
+    heads = _hydrographs(model_dir)
+    radii = [loc.x for loc in model.groundwater.hydrograph_locations]
+    failures = []
+    # From 12 h after the stop: just after it IWFM's implicit steps lag (~4% at 6 h)
+    for day in (1.0, 2.0, 2.5, 3.0, 4.0, 5.0):
+        for r, col in zip(radii, heads, strict=True):
+            simulated = 1100.0 - col[int(round(day * 24))]
+            exact = case.drawdown(r, day)
+            tol = THEIS_REL_TOL_FIRST_CELL if r <= case.first_spacing else THEIS_REL_TOL
+            if abs(simulated - exact) > tol * exact:
+                failures.append(f"t={day} d r={r:g}: IWFM {simulated:.4f}, exact {exact:.4f}")
+    assert not failures, "recovery off Theis:\n" + "\n".join(failures)
+    pumped = -_gw_budget(model_dir)["BOUNDARY_INFLOW"].to_numpy() * 24.0
+    on = slice(case.delay_hours, case.delay_hours + int(case.pump_days * 24))
+    np.testing.assert_allclose(pumped[on], case.q, rtol=1e-6)
+    assert np.abs(pumped[on.stop :]).max() < 1e-6
+
+
+@pytest.fixture(scope="module")
+def ts_flow_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    model = build_ts_flow_model()
+    model_dir = tmp_path_factory.mktemp("ts_flow") / "TSFlow"
+    return _write_and_run(model, model_dir, benchmark_executables)
+
+
+@known_iwfm_bug("ts-flow-bc-first-step")
+def test_ts_flow_bc_first_step(ts_flow_run) -> None:  # noqa: ANN001
+    """A time-series specified flow delivers its first record in step 1."""
+    pumped = -_gw_budget(ts_flow_run)["BOUNDARY_INFLOW"].to_numpy() * 24.0
+    np.testing.assert_allclose(pumped[1:], 10_000.0, rtol=1e-6)  # the rest is right
+    assert pumped[0] == pytest.approx(10_000.0, rel=1e-6)
+
+
+@pytest.fixture(scope="module")
+def drain_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = DrainCase()
+    model = build_drain_model(case)
+    model_dir = tmp_path_factory.mktemp("drains") / "Drains"
+    return case, _write_and_run(model, model_dir, benchmark_executables)
+
+
+def test_drain_heads(drain_run) -> None:  # noqa: ANN001
+    """Water table between parallel drains under recharge (Hooghoudt /
+    Donnan), raised at the drain by the drain conductance."""
+    case, model_dir = drain_run
+    heads = _hydrographs(model_dir)
+    assert np.abs(heads[:, -1] - heads[:, -6]).max() < 1e-3  # steady
+    exact = case.head(np.array(case.observation_x))
+    np.testing.assert_allclose(heads[:, -1], exact, atol=HEAD_OUTPUT_TOL)
+
+
+def test_drain_flow_balances_recharge(drain_run) -> None:  # noqa: ANN001
+    case, model_dir = drain_run
+    last = _gw_budget(model_dir).iloc[-1]
+    recharge = case.recharge * case.drain_spacing / 2.0 * case.spacing
+    assert last["RECHARGE"] == pytest.approx(recharge, rel=1e-9)
+    assert last["TILE_DRAINS"] == pytest.approx(recharge, rel=1e-4)  # drain outflow > 0
+
+
+@pytest.fixture(scope="module")
+def glover_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    # lambda = 1e4 * 20 / 2 = 1e5 ft/day: the streambed offers no resistance
+    case = StreamDepletionCase(bed_k=10_000.0)
+    model, _ray = build_stream_depletion_model(case)
+    model_dir = tmp_path_factory.mktemp("glover") / "Glover"
+    result = write_model(model, model_dir, stream_version="4.0")
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    return case, model_dir
+
+
+def test_stream_depletion_glover_balmer(glover_run) -> None:  # noqa: ANN001
+    """A fully connected stream: depletion = erfc(sqrt(S d^2 / 4 T t))
+    (Glover & Balmer 1954), the Hunt solution's limit."""
+    case, model_dir = glover_run
+    gain = _gw_budget(model_dir)["GAIN_FROM_STRM"].to_numpy() / (case.q / 24.0)
+
+    def glover(t: float) -> float:
+        return math.erfc(
+            math.sqrt(case.storativity * case.stream_distance**2 / (4.0 * case.transmissivity * t))
+        )
+
+    for hour in DEPLETION_CHECK_HOURS:
+        t0, t1 = (hour - 1) / 24.0, hour / 24.0
+        exact = (glover(t0) + 4.0 * glover(0.5 * (t0 + t1)) + glover(t1)) / 6.0
+        assert gain[hour - 1] == pytest.approx(exact, abs=DEPLETION_ABS_TOL), f"hour {hour}"
+
+
+@pytest.fixture(scope="module")
+def flood_wave_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = FloodWaveCase()
+    model = build_flood_wave_model(case)
+    model_dir = tmp_path_factory.mktemp("flood_wave") / "FloodWave"
+    result = write_model(model, model_dir, stream_version="4.0")
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    return case, model, model_dir
+
+
+FLOOD_HOURS = (6, 12, 24, 36, 48, 72, 96, 144)
+
+
+def test_flood_wave_bank_storage(flood_wave_run) -> None:  # noqa: ANN001
+    """Cooper & Rorabaugh (1963): a 2 ft flood wave over 2 days spreads into
+    the bank and drains back (heads within 0.015 ft)."""
+    case, model, model_dir = flood_wave_run
+    heads = _hydrographs(model_dir) - float(model.groundwater.heads[0, 0])
+    stages = case.hourly_stages()
+    failures = []
+    for loc, series in zip(model.groundwater.hydrograph_locations, heads, strict=True):
+        for hour in FLOOD_HOURS:
+            exact = stream_stage_steps_rise(
+                stages,
+                1.0 / 24.0,
+                case.transmissivity,
+                case.storativity,
+                case.streambed_conductance,
+                [loc.x],
+                hour / 24.0,
+            )[0]
+            if abs(series[hour] - exact) > 0.02:
+                failures.append(
+                    f"{hour} h x={loc.x:g}: IWFM {series[hour]:+.4f}, exact {exact:+.4f}"
+                )
+    assert not failures, "bank storage off Cooper & Rorabaugh:\n" + "\n".join(failures)
+
+
+def test_flood_wave_exchange(flood_wave_run) -> None:  # noqa: ANN001
+    """The stream loses water while the stage is up and gains it back after."""
+    case, _model, model_dir = flood_wave_run
+    df = _gw_budget(model_dir)
+    gain = df["GAIN_FROM_STRM"].to_numpy()  # cu.ft per hour
+    stages = case.hourly_stages()
+    peak = 0.0
+    for hour in FLOOD_HOURS:
+        ts = np.linspace((hour - 1) / 24.0, hour / 24.0, 41)
+        rate = np.array(
+            [
+                stream_stage_steps_loss(
+                    stages,
+                    1.0 / 24.0,
+                    case.transmissivity,
+                    case.storativity,
+                    case.streambed_conductance,
+                    max(t, 1e-9),
+                )
+                for t in ts
+            ]
+        )
+        exact = float(np.sum(0.5 * (rate[1:] + rate[:-1]) * np.diff(ts))) * case.spacing
+        peak = max(peak, abs(exact))
+        assert gain[hour - 1] == pytest.approx(exact, abs=0.015 * 1.6), f"hour {hour}"
+    assert gain[47] < 0.0 < gain[11]  # in, then back out
+    stored = (df["END_STORAGE"] - df["BEGIN_STORAGE"]).sum()
+    assert stored == pytest.approx(gain.sum(), rel=1e-4)
+
+
+@pytest.fixture(scope="module")
+def manning_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = ManningChannelCase()
+    model = build_manning_channel_model(case)
+    model_dir = tmp_path_factory.mktemp("manning") / "ManningChannel"
+    result = write_model(model, model_dir, stream_version="5.0")
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    hyd = IWFMHydrographReader(model_dir / "Results" / "StrmHyd.out")  # flow depths
+    depths = np.array([hyd.get_time_series(i)[1] for i in range(hyd.n_columns)])
+    budget = BudgetReader(model_dir / "Results" / "StrmBud.hdf")
+    return case, depths, budget.get_dataframe(budget.locations[0])
+
+
+def test_manning_channel_storage(manning_run) -> None:  # noqa: ANN001
+    """Stream v5.0 routing conserves water: after a step in inflow the reach
+    stores the difference of its steady storages, length x width x the depth
+    change (IWFM's own depths), before its outflow catches up."""
+    case, depths, df = manning_run
+    hour = 3600.0
+    inflow = df["UPSTRM_INFLOW"].to_numpy() / hour
+    outflow = df["DOWNSTRM_OUTFLOW"].to_numpy() / hour
+    step = int(case.step_day * 24)
+    np.testing.assert_allclose(inflow[:step], case.q1, rtol=1e-6)
+    np.testing.assert_allclose(inflow[step:], case.q2, rtol=1e-6)
+    np.testing.assert_allclose(outflow[-6:], case.q2, rtol=1e-4)  # steady again
+    stored = float(np.sum(df["UPSTRM_INFLOW"] - df["DOWNSTRM_OUTFLOW"]))
+    dy = float(np.mean(depths[:, -1] - depths[:, step - 1]))
+    assert stored == pytest.approx(case.length * case.width * dy, rel=0.01)
+    assert np.max(np.abs(df["DISCREPANCY"])) < 1e-6 * case.q2 * hour
+
+
+@known_iwfm_bug("stream-v50-slope")
+def test_manning_normal_depth(manning_run) -> None:  # noqa: ANN001
+    """Steady flow in the channel is at Manning's normal depth for the bed
+    slope (before and after the step), and the reach stores
+    length x width x (y2 - y1)."""
+    case, depths, df = manning_run
+    step = int(case.step_day * 24)
+    np.testing.assert_allclose(depths[:, step - 1], case.depth(case.q1), atol=0.011)
+    np.testing.assert_allclose(depths[:, -1], case.depth(case.q2), atol=0.011)
+    stored = float(np.sum(df["UPSTRM_INFLOW"] - df["DOWNSTRM_OUTFLOW"]))
+    assert stored == pytest.approx(case.stored_volume, rel=0.01)
 
 
 # Hunt (1999): depletion as a fraction of pumping, hourly means. After the

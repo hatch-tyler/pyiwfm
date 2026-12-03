@@ -857,6 +857,9 @@ def load_from_simulation_with_preprocessor(
                                 stream.nodes[ic_row.node_id].initial_condition = ic_row.value
                         stream.ic_type = stream_config.ic_type
                         stream.ic_factor = stream_config.ic_factor
+                        stream.ic_time_unit = stream_config.ic_time_unit
+
+                    stream.hydrograph_output_type = stream_config.hydrograph_output_type
 
                     # Budget node data
                     if stream_config.node_budget_count > 0:

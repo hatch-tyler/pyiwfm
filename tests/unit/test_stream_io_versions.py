@@ -171,14 +171,13 @@ def _write_stream_main_v50(path: Path, n_nodes: int = 3) -> None:
             1.0                            / FACTK
             1day                           / TUNITSK
             1.0                            / FACTL
+            1                              / INTRCTYPE
         C
     """)
-    # v5.0: 3 columns (IR, K, BedThick)
+    # v5.0: 3 columns (IR, K, BedThick); INTRCTYPE is in the block above
     for i in range(1, n_nodes + 1):
         lines += f"    {i}    8.0    0.8\n"
     lines += textwrap.dedent("""\
-        C*******************************************************************************
-            1                              / INTRCTYPE
         C*******************************************************************************
         C                       Cross-Section Data
         C

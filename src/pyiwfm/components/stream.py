@@ -485,6 +485,9 @@ class AppStream(BaseComponent):
     # v5.0 end-of-simulation file
     final_flow_file: str = ""
 
+    # Stream hydrograph output (IHSQR): 0 = flow, 1 = stage, 2 = both
+    hydrograph_output_type: int = 0
+
     # Stream node budget
     budget_node_count: int = 0
     budget_output_file: str = ""

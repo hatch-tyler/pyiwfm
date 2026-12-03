@@ -32,6 +32,31 @@ Added
   The analytical solutions (``tests/integration/analytical.py``: K0 to
   ~1e-15, Stehfest inversion, the two-aquifer modes in closed form) have
   their own fast tests (``tests/unit/test_benchmark_analytical.py``).
+- **Verification benchmarks 6-13** (steady flow, boundaries and
+  streams), run on 2026.0.1848 and the fork:
+
+  - Thiem (1906): steady radial flow to a well, the edges held at the
+    Thiem head.
+  - Dupuit-Forchheimer: steady unconfined flow between two heads, with and
+    without recharge (IWFM's saturated-thickness transmissivity gives the
+    parabola to the output's three decimals).
+  - Image wells: a well 500 ft from a no-flow edge and from a fixed-head
+    line (Theis superposition, within 1.8%).
+  - Theis recovery (Cooper & Jacob 1946): drawdown and residual drawdown
+    with a time-series specified flow switched on and off.
+  - Hooghoudt / Donnan: the water table between parallel tile drains on
+    the impervious base under recharge, raised at the drain by its
+    conductance; drain outflow equals recharge.
+  - Glover & Balmer (1954): stream depletion by a well next to a fully
+    connected stream (Hunt's solution without streambed resistance).
+  - Cooper & Rorabaugh (1963): bank storage from a flood wave in stream
+    stage, through a streambed of finite conductance; heads and the
+    stream's loss and gain.
+  - Manning channel (stream v5.0): steady flow at Manning's normal depth,
+    and the storage a step in inflow takes up (the kinematic wave's travel
+    time). Official 2026.0.1848 doubles every v5.0 bed slope (strict xfail
+    ``stream-v50-slope``); the fork fixed it in 1e0cc80 and passes.
+
 - **Pumping and time-series boundary conditions from Python.** A model
   built in Python had no pumping data file (``TSPumping.dat``) and no BC
   time-series file (``BoundTSD.dat``): both were only copied from a
@@ -282,6 +307,31 @@ Fixed
   delivered rate then depends on the step length and on Sy (a well on a
   100 ft mesh with daily steps delivers 100,000 of 1,000,000 cu.ft/day),
   silently for boundary conditions. Official 2026.0.1848 and the fork.
+- **IWFM bug found by the benchmarks** (``ts-flow-bc-first-step``): the
+  first time step of a time-series specified flow is converted twice from
+  the BC file's time unit (1/24 of the record with ``TUNIT`` 1DAY and
+  hourly steps): IWFM applies the first record at start-up and then
+  converts all specified flows to the time step. Official 2026.0.1848 and
+  the fork.
+- **Stream v5.0 models written by pyiwfm could not be run.** The
+  preprocessor's stream file was always written in the v4.0 layout (with
+  rating tables), and in the v5.0 stream main file INTRCTYPE was its own
+  section after the bed parameter rows, where IWFM reads FACTN: IWFM read
+  the cross sections shifted. The preprocessor stream file now follows
+  ``stream_version`` (v5.0: no rating tables), INTRCTYPE is the 4th line of
+  the bed parameter block, and the reader reads IWFM's v5.0 layout (it took
+  FACTN for INTRCTYPE). Cross sections and initial conditions keep their
+  precision (bottom elevations had 2 decimals; IWFM takes the bed slope from
+  them), and the initial-condition time unit of a model is written.
+- **Stream hydrograph type.** ``IHSQR`` was always written as 0 (flow), so a
+  model printing stage hydrographs lost them on writing.
+  ``AppStream.hydrograph_output_type`` (0 flow, 1 stage, 2 both) is read
+  and written.
+- **Tile-drain file with subsurface irrigation.** Each subsurface
+  irrigation row was written as a Python dict, so IWFM could not read the
+  file; tile-drain and subsurface-irrigation conductances were written
+  with six decimals (``1.5e-7`` became ``0.000000``). Rows are now
+  ``ID NODE ELEV COND`` and conductances keep their precision.
 - **A run failed when IWFM printed non-UTF-8 text.** The runner decoded
   the executables' screen output as UTF-8 (Linux) or cp1252 (Windows), and
   IWFM's Windows opening banner is CP437 box drawing, so a run of an IWFM

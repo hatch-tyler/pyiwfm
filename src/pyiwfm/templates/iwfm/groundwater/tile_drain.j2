@@ -23,7 +23,7 @@ C
 C   IDDR   NODEDR    ELEVDR          CDCDR   TYPDST  DST
 C-------------------------------------------------------------------------------
 {% for drain in drains %}
-    {{ drain.id | fortran_int(5) }}    {{ drain.gw_node | fortran_int(5) }}    {{ drain.elevation | fortran_float(10, 3) }}    {{ drain.conductance | fortran_float(10, 6) }}    {{ drain.dest_type | fortran_int(2) }}    {{ drain.dest_id | fortran_int(5) }}
+    {{ drain.id | fortran_int(5) }}    {{ drain.gw_node | fortran_int(5) }}    {{ drain.elevation | fortran_float(10, 3) }}    {{ "%14.8g" | format(drain.conductance) }}    {{ drain.dest_type | fortran_int(2) }}    {{ drain.dest_id | fortran_int(5) }}
 {% endfor %}
 C*******************************************************************************
 C                  Subsurface Irrigation Parameters
@@ -32,8 +32,9 @@ C-------------------------------------------------------------------------------
     {{ si_elev_factor }}                         / FACTHSI
     {{ si_cond_factor }}                         / FACTCDCSI
     {{ si_time_unit }}                           / TUNITSI
+C   IDSI   NODESI    ELEVSI          CDCSI
 {% for si in sub_irrigation %}
-    {{ si }}
+    {{ si.id | fortran_int(5) }}    {{ si.gw_node | fortran_int(5) }}    {{ si.elevation | fortran_float(10, 3) }}    {{ "%14.8g" | format(si.conductance) }}
 {% endfor %}
 C*******************************************************************************
 C                  Tile Drain/Subsurface Irrigation Hydrograph Output

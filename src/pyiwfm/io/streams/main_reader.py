@@ -316,6 +316,18 @@ class StreamMainFileReader:
         # Determine column layout based on version
         # v4.2 uses 5 columns; v5.0+ uses 3 columns (same as v4.1)
         version = parse_stream_version(config.version) if config.version else (4, 0)
+        is_v50 = version >= (5, 0)
+        if is_v50:
+            # v5.0: INTRCTYPE is an optional 4th line of the header block
+            # (IWFM reads FACTK..INTRCTYPE as one block); no line after the rows
+            nxt = _next_data_or_empty(f)
+            if nxt and len(nxt.split()) == 1:
+                try:
+                    config.interaction_type = int(nxt.split()[0])
+                except ValueError:
+                    self._pushback_line = nxt
+            elif nxt:
+                self._pushback_line = nxt
         is_v42 = (4, 2) <= version < (5, 0)
         is_v40 = version < (4, 1)
         if is_v42:
@@ -329,7 +341,7 @@ class StreamMainFileReader:
         # Auto-detect actual column count from first data row
         detected_ncols = None
         while True:
-            line_val = _next_data_or_empty(f)
+            line_val = self._maybe_read_pushback(f)
             if not line_val:
                 break
             parts = line_val.split()
@@ -369,6 +381,9 @@ class StreamMainFileReader:
             except (ValueError, IndexError):
                 self._pushback_line = line_val
                 break
+
+        if is_v50:
+            return  # the next line (pushed back) is FACTN of the cross sections
 
         # Read INTRCTYPE
         intrc_str = self._maybe_read_pushback(f)

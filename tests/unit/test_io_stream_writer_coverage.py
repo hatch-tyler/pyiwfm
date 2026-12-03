@@ -802,11 +802,11 @@ class TestStreamV50CrossSection:
         writer = StreamComponentWriter(model, config, template_engine=mock_engine)
         path = writer.write_main()
         content = path.read_text()
-        assert "100.00" in content  # bottom_elev
-        assert "50.00" in content  # B0
-        assert "0.0350" in content  # n
-        assert "15.00" in content  # max_flow_depth
-        assert "5.0000" in content  # initial_condition
+        cs_row = next(
+            ln.split() for ln in content.splitlines() if ln.split()[:2] == ["1", "100.000000"]
+        )
+        assert [float(v) for v in cs_row[2:]] == [50.0, 1.5, 0.035, 15.0]  # B0 s n depth
+        assert any(ln.split() == ["1", "5"] for ln in content.splitlines())  # initial condition
 
 
 class TestStreamEvaporationSection:
