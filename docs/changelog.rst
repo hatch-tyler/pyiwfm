@@ -32,6 +32,27 @@ Added
   The analytical solutions (``tests/integration/analytical.py``: K0 to
   ~1e-15, Stehfest inversion, the two-aquifer modes in closed form) have
   their own fast tests (``tests/unit/test_benchmark_analytical.py``).
+- **Verification benchmarks: subsidence and solute plumes**, run on
+  2026.0.1848 and the fork:
+
+  - Helm (1975): a delay interbed under a head declining for 100 days
+    (inelastic; compaction lags the decline) and under a 50-day head
+    oscillation (elastic, damped and lagged): Terzaghi responses superposed
+    on IWFM's daily heads, within 0.6% of the final compaction and 2% of
+    the elastic amplitude.
+  - Leake & Prudic (1991) IBS1 (subsidence v4.0, no-delay interbeds):
+    decline, recovery and further decline past the preconsolidation head,
+    within 0.2%.
+  - Javandel & Tsang (1986): the capture zone of a well in uniform flow
+    with IWFM particle tracking. Particles inside the capture boundary end
+    at the well, those outside pass it, and paths keep their stream
+    function (within 2.4 ft of a 435 ft half-width). The travel time is a
+    strict xfail on 2026.0.1848 (``nodal-velocity``: particles twice as
+    fast; streamlines are unaffected).
+  - Wilson & Miller (1978) / Wexler (1992): the 2-D plume from a
+    continuous point source (longitudinal and transverse dispersion),
+    within ~1% rms of the peak at IWFM's velocity; mass conserved.
+
 - **Verification benchmarks 6-13** (steady flow, boundaries and
   streams), run on 2026.0.1848 and the fork:
 

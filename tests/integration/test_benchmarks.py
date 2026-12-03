@@ -32,10 +32,18 @@ solution checks all three, and IWFM itself.
 * Cooper & Rorabaugh (1963): bank storage from a flood wave in the stream.
 * Manning channel (stream v5.0): normal depth, and the storage taken up by
   a step in inflow (kinematic-wave travel time).
+* Javandel & Tsang (1986): the capture zone of a well in uniform flow
+  (IWFM particle tracking).
 * Hunt (1999): stream depletion by a well near a stream connected to the
   aquifer through a streambed of finite conductance.
 * Ogata & Banks (1961) / continuous injection: 1-D advection-dispersion of a
   solute with IWFM's Lagrangian transport.
+* Helm (1975): a delay interbed under a declining (inelastic) and an
+  oscillating (elastic) aquifer head.
+* Leake & Prudic (1991) IBS1: no-delay interbeds through decline, recovery
+  and decline past the preconsolidation head.
+* Wilson & Miller (1978) / Wexler (1992): the 2-D plume from a continuous
+  point source in uniform flow (longitudinal and transverse dispersion).
 * Terzaghi (1925): consolidation of a doubly drained delay interbed (IWFM
   subsidence v5.0) after a step drop of the aquifer head.
 """
@@ -57,12 +65,15 @@ from pyiwfm.io.timeseries.lazy import LazyNodalLoader, TimeSeriesCache
 from pyiwfm.io.transport.results import read_concentrations, read_particle_paths
 from pyiwfm.runner.runner import find_iwfm_executables
 from tests.integration.analytical import (
+    delay_interbed_compaction,
     dupuit_head,
     ferris_from_rest,
     hantush_drawdown,
     hunt_depletion,
     injection_1d,
+    no_delay_compaction,
     ogata_banks,
+    point_source_plume,
     recharge_mound_rise,
     stream_stage_steps_loss,
     stream_stage_steps_rise,
@@ -75,12 +86,14 @@ from tests.integration.analytical import (
     two_aquifer_drawdown_volume,
 )
 from tests.integration.benchmark_models import (
+    CaptureZoneCase,
     DrainCase,
     DupuitCase,
     FloodWaveCase,
     HantushCase,
     ImageWellCase,
     ManningChannelCase,
+    PlumeCase,
     RadialTravelCase,
     RechargeMoundCase,
     RecoveryCase,
@@ -92,6 +105,7 @@ from tests.integration.benchmark_models import (
     TidalCase,
     TransportCase,
     TwoAquiferCase,
+    build_capture_zone_model,
     build_drain_model,
     build_dupuit_model,
     build_flood_wave_model,
@@ -689,6 +703,62 @@ def test_radial_travel_time(radial_run) -> None:  # noqa: ANN001
 
 
 @pytest.fixture(scope="module")
+def capture_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = CaptureZoneCase()
+    model_dir = tmp_path_factory.mktemp("capture") / "CaptureZone"
+    model = build_capture_zone_model(case, model_dir)
+    _write_and_run(model, model_dir, benchmark_executables)
+    return case, read_particle_paths(model_dir / "Results" / "ParticlePaths.out")
+
+
+def test_capture_zone(capture_run) -> None:  # noqa: ANN001
+    """Javandel & Tsang (1986): particles released upstream inside the
+    capture boundary end at the well; those outside pass it downstream."""
+    case, paths = capture_run
+    last = paths[paths["time"] == paths["time"].iloc[-1]].sort_values("particle_id")
+    assert len(last) == len(case.release_fractions)
+    for f, x, y in zip(case.release_fractions, last["x"], last["y"], strict=True):
+        if abs(f) < 1.0:
+            assert math.hypot(x, y) < 2.0 * case.spacing, f"fraction {f} not captured"
+        else:
+            assert x > 2.0 * case.stagnation_x, f"fraction {f} captured"
+
+
+def test_capture_zone_streamlines(capture_run) -> None:  # noqa: ANN001
+    """Particles away from the well keep their stream function
+    ``q B y - Q theta / 2 pi`` (IWFM within 2.4 ft of a 435 ft half-width)."""
+    case, paths = capture_run
+    scale = case.q / (2.0 * math.pi * case.thickness * case.darcy_flux)
+    for k, (x0, y0) in enumerate(case.release_points(), start=1):
+        if y0 == 0.0:
+            continue
+        psi0 = y0 - scale * math.atan2(y0, x0)
+        at = paths[paths["particle_id"] == k]
+        far = np.hypot(at["x"], at["y"]) > 3.0 * case.spacing
+        res = at["y"][far] - scale * np.arctan2(at["y"][far], at["x"][far]) - psi0
+        assert np.abs(res).max() < 6.0, f"particle {k}"
+
+
+@known_iwfm_bug("nodal-velocity")
+def test_capture_zone_travel_time(capture_run) -> None:  # noqa: ANN001
+    """Along the axis, the time from x0 to x is
+    n [(x - x0) / q - a / q^2 ln((q |x0| + a) / (q |x| + a))], a = Q / (2 pi B)."""
+    case, paths = capture_run
+    q, n = case.darcy_flux, case.porosity
+    a = case.q / (2.0 * math.pi * case.thickness)
+    r0 = -case.release_x
+    centre = case.release_fractions.index(0.0) + 1
+    at = paths[paths["particle_id"] == centre]
+    days = np.arange(1, len(at) + 1) * case.output_every
+    for day, x in zip(days, at["x"], strict=True):
+        r = -float(x)
+        if r < 3.0 * case.spacing:
+            break
+        t = n * ((r0 - r) / q - a / q**2 * math.log((q * r0 + a) / (q * r + a)))
+        assert t == pytest.approx(day, rel=0.05), f"day {day}: at x = {x:.0f}, exact t = {t:.1f}"
+
+
+@pytest.fixture(scope="module")
 def outflow_cap_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
     """A confined well asking twice the cap (100 ft x Sy 0.1 x 10,000 ft^2 =
     100,000 cu.ft per daily step)."""
@@ -1185,6 +1255,71 @@ def test_transport_velocity_is_darcy_flux(transport_run) -> None:  # noqa: ANN00
     assert _iwfm_pore_velocity(case, model_dir) == pytest.approx(case.velocity, rel=0.01)
 
 
+@pytest.fixture(scope="module")
+def plume_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = PlumeCase()
+    model_dir = tmp_path_factory.mktemp("plume") / "Plume"
+    model = build_transport_model(case, model_dir)
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    run_model(model_dir, benchmark_executables)
+    conc = read_concentrations(model_dir / "Results" / "SoluteConc.out")
+    return case, model_dir, conc
+
+
+def _plume_errors(case: PlumeCase, model_dir: Path, conc, ti: int):  # noqa: ANN001, ANN202
+    """IWFM minus Wilson & Miller over the plume (x from 40 ft past the
+    source to the front, |y| <= 80 ft), as fractions of the peak."""
+    v = _iwfm_pore_velocity(case, model_dir)
+    dl = case.dispersivity * v
+    dt = dl * case.transverse_ratio
+    t = (ti + 1) * case.output_every
+    rate = case.source_conc * case.source_flow / 1000.0
+    grid = conc.grid(ti)[0]  # rows from the top (largest y)
+    xc = (np.arange(1, conc.nx + 1) - 0.5) * case.cell - case.source_x
+    yc = case.width / 2.0 - (np.arange(1, conc.ny + 1) - 0.5) * case.cell
+    cols = np.flatnonzero((xc >= 40.0) & (xc <= v * t))
+    rows = np.flatnonzero(np.abs(yc) <= 80.0)
+    exact = np.array(
+        [
+            [
+                case.conc_factor
+                * point_source_plume(
+                    rate, case.porosity, case.thickness, v, dl, dt, xc[i], yc[j], float(t)
+                )
+                for i in cols
+            ]
+            for j in rows
+        ]
+    )
+    return (grid[np.ix_(rows, cols)] - exact) / exact.max()
+
+
+def test_plume_mass_conserved(plume_run) -> None:  # noqa: ANN001
+    case, _model_dir, conc = plume_run
+    for ti in range(len(conc.times)):
+        t = (ti + 1) * case.output_every
+        mass = (
+            np.nansum(conc.grid(ti))
+            * case.cell**2
+            * case.thickness
+            * case.porosity
+            / case.conc_factor
+        )
+        assert mass == pytest.approx(case.source_conc * case.source_flow / 1000.0 * t, rel=1e-3)
+
+
+def test_plume_matches_point_source(plume_run) -> None:  # noqa: ANN001
+    """A continuous point source in uniform 2-D flow (Wilson & Miller 1978,
+    Wexler 1992): longitudinal and transverse spreading of the plume, for
+    the velocity IWFM computes (parcel noise ~1-2% of the peak)."""
+    case, model_dir, conc = plume_run
+    for ti in range(1, len(conc.times)):
+        err = _plume_errors(case, model_dir, conc, ti)
+        assert float(np.sqrt(np.mean(err**2))) < 0.03, conc.times[ti]
+        assert float(np.abs(err).max()) < 0.10, conc.times[ti]
+
+
 # --- Terzaghi consolidation of a delay interbed --------------------------------
 
 # IWFM steps the interbed diffusion with backward Euler at the simulation
@@ -1247,6 +1382,106 @@ def test_terzaghi_hydrograph_output(terzaghi_run) -> None:  # noqa: ANN001
     assert len(hyd) == case.days + 1  # initial value, then one per step
     assert hyd[0] == 0.0
     np.testing.assert_allclose(hyd[1:], budget["CUM_SUBSIDENCE"] / case.area, rtol=5e-3)
+
+
+H0_INTERBED = 1100.0  # initial aquifer head of build_terzaghi_model
+
+
+def _interbed_run(model_dir: Path, exes, case: TerzaghiCase, heads, **kw):  # noqa: ANN001, ANN202
+    result = write_model(build_terzaghi_model(case, heads=heads, **kw), model_dir)
+    assert not result.errors, result.errors
+    run_model(model_dir, exes)
+    budget = BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe(0)
+    return budget["CUM_SUBSIDENCE"].to_numpy() / case.area
+
+
+def test_helm_head_decline(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """Helm (1975): a delay interbed under a head declining 0.1 ft/day for
+    100 days, then held: compaction lags the decline (Terzaghi responses
+    superposed; all inelastic)."""
+    case = TerzaghiCase()
+    days = np.arange(1, case.days + 1)
+    heads = H0_INTERBED - 0.1 * np.minimum(days - 1, 100)
+    sim = _interbed_run(tmp_path / "HelmRamp", benchmark_executables, case, heads)
+    exact = np.array(
+        [
+            delay_interbed_compaction(
+                heads,
+                H0_INTERBED,
+                case.inelastic_ss,
+                case.interbed_thickness,
+                case.consolidation_coefficient,
+                1.0,
+                float(d),
+            )
+            for d in days
+        ]
+    )
+    assert np.abs(sim - exact).max() < 0.006 * case.ultimate_compaction
+    # still compacting 100 days after the decline stopped
+    assert sim[149] < 0.95 * sim[-1]
+
+
+def test_helm_elastic_oscillation(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """An elastic delay interbed (preconsolidation head far below) under a
+    5 ft head oscillation of 50 days: damped, lagged compaction and
+    rebound."""
+    case = TerzaghiCase(elastic_ss=1.0e-5, interbed_kv=1.0e-5)
+    days = np.arange(1, case.days + 1)
+    heads = H0_INTERBED - 5.0 * np.sin(2.0 * np.pi * (days - 1) / 50.0)
+    sim = _interbed_run(
+        tmp_path / "HelmSine",
+        benchmark_executables,
+        case,
+        heads,
+        precompact_head=H0_INTERBED - 1000.0,
+    )
+    cv = case.interbed_kv / case.elastic_ss
+    exact = np.array(
+        [
+            delay_interbed_compaction(
+                heads, H0_INTERBED, case.elastic_ss, case.interbed_thickness, cv, 1.0, float(d)
+            )
+            for d in days
+        ]
+    )
+    amplitude = case.elastic_ss * case.interbed_thickness * 5.0
+    assert np.abs(sim - exact).max() < 0.02 * amplitude
+    assert sim.min() < 0.0 < sim.max()  # rebound above the start
+
+
+def test_no_delay_interbeds_ibs1(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """Leake & Prudic (1991) IBS1 (subsidence v4.0, no delay): 10 ft of
+    decline (inelastic), 5 ft of recovery (elastic), 10 ft more (5 ft
+    elastic back to the preconsolidation head, then 5 ft inelastic)."""
+    case = TerzaghiCase(days=40)
+    heads = np.full(case.days, H0_INTERBED)
+    for k, day in enumerate(range(1, case.days + 1)):
+        if 2 <= day <= 11:
+            heads[k] = H0_INTERBED - (day - 1)
+        elif 12 <= day <= 16:
+            heads[k] = H0_INTERBED - 10 + (day - 11)
+        elif 17 <= day <= 26:
+            heads[k] = H0_INTERBED - 5 - (day - 16)
+        elif day > 26:
+            heads[k] = H0_INTERBED - 15
+    sim = _interbed_run(
+        tmp_path / "IBS1",
+        benchmark_executables,
+        case,
+        heads,
+        delay=False,
+        precompact_head=H0_INTERBED,
+    )
+    exact = no_delay_compaction(
+        heads,
+        H0_INTERBED,
+        H0_INTERBED,
+        case.elastic_ss,
+        case.inelastic_ss,
+        case.interbed_thickness,
+    )
+    np.testing.assert_allclose(sim, exact, rtol=2e-3, atol=1e-7)
 
 
 @pytest.mark.skipif(

@@ -592,3 +592,100 @@ def manning_normal_depth(q: float, width: float, side: float, n: float, slope: f
         else:
             hi = mid
     return 0.5 * (lo + hi)
+
+
+def delay_interbed_compaction(
+    heads: ArrayLike,
+    h0: float,
+    storage: float,
+    thickness: float,
+    cv: float,
+    step: float,
+    t: float,
+) -> float:
+    """Compaction at time *t* of a doubly drained delay interbed whose
+    boundary head is ``heads[k]`` during step ``k`` (``(k step, (k+1)
+    step]``), starting at *h0* in equilibrium (Helm 1975, linear case:
+    all elastic or all inelastic, one *storage* ``Ss``): Terzaghi's
+    ``U(cv t / H^2)`` superposed over the head changes."""
+    h = np.concatenate([[h0], np.asarray(heads, dtype=float)])
+    half = thickness / 2.0
+    total = 0.0
+    for k, dh in enumerate(h[:-1] - h[1:]):  # decline during step k
+        begin = k * step
+        if dh != 0.0 and t > begin + 1e-12:
+            u = float(terzaghi_consolidation(cv * (t - begin) / half**2)[0])
+            total += storage * thickness * dh * u
+    return total
+
+
+def no_delay_compaction(
+    heads: ArrayLike,
+    h0: float,
+    precompaction_head: float,
+    elastic: float,
+    inelastic: float,
+    thickness: float,
+) -> NDArray[np.float64]:
+    """Compaction after each head of *heads* of a no-delay interbed (Leake &
+    Prudic 1991, IBS1): elastic storage above the preconsolidation head,
+    inelastic below it, the preconsolidation head following the lowest
+    head reached."""
+    precon = min(precompaction_head, h0)
+    previous, total, out = h0, 0.0, []
+    for h in np.asarray(heads, dtype=float):
+        lo, hi = min(h, previous), max(h, previous)
+        inel = max(0.0, min(hi, precon) - lo)  # part of the change below precon
+        el = (hi - lo) - inel
+        sign = 1.0 if h < previous else -1.0  # decline compacts
+        total += sign * thickness * (elastic * el + inelastic * inel)
+        precon = min(precon, h)
+        previous = h
+        out.append(total)
+    return np.array(out)
+
+
+def capture_zone_halfwidth(x: float, q_well: float, thickness: float, darcy_flux: float) -> float:
+    """Javandel & Tsang (1986): half-width of the capture zone of a well at
+    the origin in uniform flow ``darcy_flux`` along +x, at *x* upstream of
+    the stagnation point: the dividing streamline ``y = Q theta / (2 pi B q)``,
+    ``theta = atan2(y, x)`` (``Q / (2 B q)`` far upstream, ``Q / (4 B q)`` at
+    x = 0)."""
+    scale = q_well / (2.0 * math.pi * thickness * darcy_flux)
+    lo, hi = 0.0, math.pi * scale  # y in (0, Q / 2Bq)
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if mid < scale * math.atan2(mid, x):
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def point_source_plume(
+    mass_rate: float,
+    porosity: float,
+    thickness: float,
+    velocity: float,
+    d_long: float,
+    d_trans: float,
+    x: float,
+    y: float,
+    t: float,
+) -> float:
+    """Wilson & Miller (1978): concentration at (*x*, *y*) from the source at
+    time *t* of a continuous point source releasing *mass_rate* through
+    *thickness*, in uniform flow *velocity* along +x::
+
+        C = M' / (4 pi n b sqrt(DL DT)) exp(x v / 2 DL) W(u, beta)
+        r^2 = x^2 + (DL / DT) y^2,  u = r^2 / (4 DL t),  beta = r v / (2 DL)
+
+    W is the Hantush leaky well function.
+    """
+    r = math.sqrt(x * x + d_long / d_trans * y * y)
+    u = r * r / (4.0 * d_long * t)
+    beta = r * velocity / (2.0 * d_long)
+    scale = mass_rate / (4.0 * math.pi * porosity * thickness * math.sqrt(d_long * d_trans))
+    # exp(x v / 2 DL) W(u, beta): large exponent and tiny W far downstream;
+    # beta >= x v / 2 DL, so the product stays finite
+    return scale * math.exp(x * velocity / (2.0 * d_long)) * hantush_well_function(u, beta)

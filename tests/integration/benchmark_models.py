@@ -1027,9 +1027,13 @@ class TransportCase:
     def dispersion(self) -> float:
         return self.dispersivity * self.velocity
 
+    def source_ys(self) -> list[float]:
+        """y of the sources at ``source_x``: one per transport cell across the strip."""
+        return [(k + 0.5) * self.cell for k in range(round(self.width / self.cell))]
+
     @property
     def n_sources(self) -> int:
-        return round(self.width / self.cell)
+        return len(self.source_ys())
 
     @property
     def plateau(self) -> float:
@@ -1037,6 +1041,23 @@ class TransportCase:
         mass_per_day = self.n_sources * self.source_conc * self.source_flow / 1000.0
         water_per_day = self.porosity * self.velocity * self.width * self.thickness
         return self.conc_factor * mass_per_day / water_per_day
+
+
+@dataclass
+class PlumeCase(TransportCase):
+    """A plume from a continuous point source in uniform 2-D flow (Wilson &
+    Miller 1978; Wexler 1992): longitudinal and transverse dispersion. One
+    source in the middle of a 400 ft wide strip; layer-1 concentrations
+    are compared on the transport grid."""
+
+    width: float = 400.0  # ft (the source at y = 200)
+    length: float = 1_200.0  # ft
+    transverse_ratio: float = 0.1  # alpha_T = 1 ft
+    source_flow: float = 3_000.0  # cu.ft/day (mass only)
+    n_parcels: int = 400_000
+
+    def source_ys(self) -> list[float]:
+        return [self.width / 2.0]
 
 
 def build_transport_model(case: TransportCase, model_dir: Path) -> IWFMModel:
@@ -1122,14 +1143,14 @@ def build_transport_model(case: TransportCase, model_dir: Path) -> IWFMModel:
     sources = [
         SoluteSource(
             x=case.source_x,
-            y=(k + 0.5) * case.cell,
+            y=y,
             z=z_mid,
             concentration=case.source_conc,
             flow_rate=case.source_flow,
             start=begin,
             end=end,
         )
-        for k in range(case.n_sources)
+        for y in case.source_ys()
     ]
     transport = TransportConfig(
         common=CommonDataConfig(
@@ -1336,6 +1357,162 @@ def build_radial_travel_model(case: RadialTravelCase, model_dir: Path) -> IWFMMo
     return model
 
 
+@dataclass
+class CaptureZoneCase:
+    """A well in uniform regional flow (Javandel & Tsang 1986): the edge
+    heads are the superposition ``h0 - i x + Q / (2 pi T) ln(r / R)``, so the
+    steady field inside is exact. Particles released upstream inside the
+    capture boundary end at the well; those outside pass it.
+
+    Two layers (IWFM's particle layer search never returns the bottom
+    layer), each pumped Q/2; the particles start in layer 1.
+    """
+
+    kh: float = 100.0  # ft/day
+    layer_thickness: float = 50.0  # ft, each of 2 layers -> B = 100 ft
+    gradient: float = 0.01  # regional, along +x -> q = 1 ft/day
+    porosity: float = 0.3
+    q: float = 100_000.0  # cu.ft/day -> Q / (B q) = 1000 ft
+    ss: float = 1.0e-9
+    radius: float = 5_000.0  # ft, R of the Thiem term
+    extent: float = 2_500.0  # ft, half-width of the mesh
+    spacing: float = 100.0  # ft
+    release_x: float = -1_000.0  # ft
+    release_fractions: tuple[float, ...] = (-1.2, -0.8, -0.4, 0.0, 0.4, 0.8, 1.2)
+    days: int = 500
+    output_every: int = 10  # days
+    start: datetime = datetime(2000, 1, 1)
+
+    @property
+    def thickness(self) -> float:
+        return 2.0 * self.layer_thickness
+
+    @property
+    def darcy_flux(self) -> float:
+        return self.kh * self.gradient
+
+    @property
+    def stagnation_x(self) -> float:
+        return self.q / (2.0 * math.pi * self.thickness * self.darcy_flux)
+
+    def halfwidth(self, x: float) -> float:
+        from tests.integration.analytical import capture_zone_halfwidth
+
+        return capture_zone_halfwidth(x, self.q, self.thickness, self.darcy_flux)
+
+    def release_points(self) -> list[tuple[float, float]]:
+        w = self.halfwidth(self.release_x)
+        return [(self.release_x, f * w) for f in self.release_fractions]
+
+    def head(self, x: float, y: float) -> float:
+        h0 = 1100.0
+        r = max(math.hypot(x, y), 1e-9)
+        return (
+            h0
+            - self.gradient * x
+            + self.q / (2.0 * math.pi * self.kh * self.thickness) * math.log(r / self.radius)
+        )
+
+
+def build_capture_zone_model(case: CaptureZoneCase, model_dir: Path) -> IWFMModel:
+    """The capture-zone problem with IWFM particle tracking (daily steps,
+    output ``model_dir/Results/ParticlePaths.out``)."""
+    from pyiwfm.io.timeseries.ascii import format_iwfm_timestamp
+    from pyiwfm.io.transport.config import (
+        COUPLED,
+        FORWARD,
+        AquiferPropertyData,
+        CommonDataConfig,
+        ParticleSource,
+        PartTrackingConfig,
+        Point3D,
+        TransportConfig,
+    )
+
+    axis = np.arange(-case.extent, case.extent + case.spacing / 2, case.spacing)
+    mesh = quad_mesh(axis, axis)
+    n = mesh.n_nodes
+    b = case.layer_thickness
+    top = 1000.0
+    strat = Stratigraphy(
+        n_layers=2,
+        n_nodes=n,
+        gs_elev=np.full(n, top + 50.0),
+        top_elev=np.tile([top, top - b], (n, 1)),
+        bottom_elev=np.tile([top - b, top - 2.0 * b], (n, 1)),
+        active_node=np.ones((n, 2), dtype=bool),
+    )
+    gw = AppGW(n_nodes=n, n_layers=2, n_elements=mesh.n_elements)
+    ones = np.ones((n, 2))
+    gw.aquifer_params = AquiferParameters(
+        n_nodes=n,
+        n_layers=2,
+        kh=ones * case.kh,
+        kv=ones * case.kh,
+        specific_storage=ones * case.ss,
+        specific_yield=ones * 0.1,
+        aquitard_kv=ones * case.kh,
+    )
+    heads = np.array([case.head(mesh.nodes[i].x, mesh.nodes[i].y) for i in sorted(mesh.nodes)])
+    gw.heads = np.column_stack([heads, heads])
+    edge = [
+        nid
+        for nid, nd in mesh.nodes.items()
+        if abs(abs(nd.x) - case.extent) < 1e-6 or abs(abs(nd.y) - case.extent) < 1e-6
+    ]
+    edge_heads = [float(heads[nid - 1]) for nid in edge]
+    well = _node_lookup(mesh)[(0.0, 0.0)]
+    gw.boundary_conditions = [
+        BoundaryCondition(
+            id=layer, bc_type="specified_head", nodes=edge, values=edge_heads, layer=layer
+        )
+        for layer in (1, 2)
+    ] + [
+        BoundaryCondition(
+            id=2 + layer,
+            bc_type="specified_flow",
+            nodes=[well],
+            values=[-case.q / 2.0],
+            layer=layer,
+        )
+        for layer in (1, 2)
+    ]
+    begin = format_iwfm_timestamp(case.start)
+    end = format_iwfm_timestamp(case.start + timedelta(days=case.days))
+    sources = [
+        ParticleSource(x=x, y=y, z=top - 0.5 * b, start=begin, end=end)
+        for x, y in case.release_points()
+    ]
+    inner = case.extent - case.spacing
+    model = IWFMModel(
+        name="CaptureZone",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata=_metadata(case.start, case.days, "DAY"),
+    )
+    model.transport = TransportConfig(
+        common=CommonDataConfig(
+            coupling_option=COUPLED,
+            porosity=AquiferPropertyData(option=1, layer_values=[case.porosity] * 2),
+        ),
+        particle_tracking=PartTrackingConfig(
+            release_skip=100_000,
+            output_skip=case.output_every,
+            begin_date=begin,
+            end_date=end,
+            lower_left=Point3D(-inner, -inner, top - 2.0 * b),
+            upper_right=Point3D(inner, inner, top),
+            n_particles=len(sources),
+            track_type=FORWARD,
+            solution_type=3,
+            sources=sources,
+            output_file=model_dir / "Results" / "ParticlePaths.out",
+        ),
+    )
+    return model
+
+
 def read_element_velocities(
     model_dir: Path,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
@@ -1474,9 +1651,20 @@ class TerzaghiCase:
         return (2.0 * self.mesh_cell) ** 2
 
 
-def build_terzaghi_model(case: TerzaghiCase) -> IWFMModel:
-    """The Terzaghi problem as an IWFM model with v5.0 delay interbeds."""
-    from pyiwfm.components.groundwater import NodeSubsidence
+def build_terzaghi_model(
+    case: TerzaghiCase,
+    heads: NDArray[np.float64] | None = None,
+    precompact_head: float | None = None,
+    delay: bool = True,
+) -> IWFMModel:
+    """The Terzaghi problem as an IWFM model with v5.0 delay interbeds.
+
+    *heads*: the aquifer head for each day (a time-series specified head,
+    daily records) instead of the step drop. *precompact_head*: the
+    interbeds' preconsolidation head (default: above every head, so all
+    compaction is inelastic). ``delay=False``: v4.0 no-delay interbeds.
+    """
+    from pyiwfm.components.groundwater import BCTimeSeries, NodeSubsidence
     from pyiwfm.io.groundwater.subsidence import (
         SubsidenceHydrographSpec,
         subsidence_config_from_nodes,
@@ -1518,8 +1706,14 @@ def build_terzaghi_model(case: TerzaghiCase) -> IWFMModel:
             nodes=list(node_ids),
             values=[h0 - case.head_drop] * n,
             layer=1,
+            ts_column=0 if heads is None else 1,
         )
     ]
+    if heads is not None:
+        times = [case.start + timedelta(days=k) for k in range(1, len(heads) + 1)]
+        gw.bc_time_series = BCTimeSeries(times=times, values=np.asarray(heads)[:, None])
+    # Default above any head: IWFM lowers it to the initial interbed head
+    precon = h0 + 1000.0 if precompact_head is None else precompact_head
     gw.node_subsidence = [
         NodeSubsidence(
             node_id=nid,
@@ -1527,10 +1721,9 @@ def build_terzaghi_model(case: TerzaghiCase) -> IWFMModel:
             inelastic_sc=[case.inelastic_ss],
             interbed_thick=[case.interbed_thickness],
             interbed_thick_min=[0.0],
-            # Above any head: IWFM lowers it to the initial interbed head
-            precompact_head=[h0 + 1000.0],
-            kv_sub=[case.interbed_kv],
-            n_eq=[case.n_interbeds],
+            precompact_head=[precon],
+            kv_sub=[case.interbed_kv] if delay else [],
+            n_eq=[case.n_interbeds] if delay else [],
         )
         for nid in node_ids
     ]
@@ -1546,7 +1739,7 @@ def build_terzaghi_model(case: TerzaghiCase) -> IWFMModel:
         # IWFM applies the specified head to the initial heads, so the
         # interbeds would start at the lowered head: give their heads
         # before the drop explicitly
-        initial_heads=np.full((n, 1), h0),
+        initial_heads=np.full((n, 1), h0) if delay else None,
         kv_time_unit=case.kv_time_unit,
     )
 
