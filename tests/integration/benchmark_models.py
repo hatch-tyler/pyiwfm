@@ -711,6 +711,9 @@ class TerzaghiCase:
     # IWFM reads the interbed Kv as length per simulation time step (no
     # time unit, no conversion): ft/day with daily steps -> cv = 1 ft2/day
     interbed_kv: float = 1.0e-4
+    # Fork only (TUNITKV): the time unit interbed_kv is given in; the fork
+    # converts it to the time step's. Blank: per time step.
+    kv_time_unit: str = ""
     head_drop: float = 10.0  # ft
     interbed_dz: float = 0.5  # ft, IWFM sub-layer target thickness
     mesh_cell: float = 1000.0  # ft
@@ -803,6 +806,7 @@ def build_terzaghi_model(case: TerzaghiCase) -> IWFMModel:
         # interbeds would start at the lowered head: give their heads
         # before the drop explicitly
         initial_heads=np.full((n, 1), h0),
+        kv_time_unit=case.kv_time_unit,
     )
 
     return IWFMModel(

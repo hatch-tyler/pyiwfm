@@ -17,6 +17,7 @@ are supported:
 
 from __future__ import annotations
 
+import io
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -147,6 +148,11 @@ class SubsidenceConfig:
     interbed_dz: float = 0.0  # v5.0 only
     n_parametric_grids: int = 0
     conversion_factors: list[float] = field(default_factory=list)
+    # v5.0, IWFM fork 2026.0.1848.rev only: time unit of the interbed Kv
+    # (optional TUNITKV line after the conversion factors). Blank: Kv is
+    # per simulation time step, the only form DWR's IWFM reads. Kv values
+    # are kept in this unit, not converted.
+    kv_time_unit: str = ""
 
     # Hydrograph output section (NOUTS)
     n_hydrograph_outputs: int = 0
@@ -180,6 +186,31 @@ class SubsidenceConfig:
     # v5.0 interbed heads in the IC file (override ``initial_heads``)
     ic_initial_heads_factor: float = 1.0
     ic_initial_heads: NDArray[np.float64] | None = None
+
+
+# Time intervals IWFM recognizes (TimeSeriesUtilities' IsTimeIntervalValid)
+IWFM_TIME_UNITS = frozenset(
+    {
+        *(f"{n}MIN" for n in (1, 2, 3, 4, 5, 10, 15, 20, 30)),
+        *(f"{n}HOUR" for n in (1, 2, 3, 4, 6, 8, 12)),
+        "1DAY",
+        "1WEEK",
+        "1MON",
+        "1YEAR",
+    }
+)
+
+
+def _read_optional_time_unit(f: io.StringIO) -> str:
+    """Consume the next data line if its first token is an IWFM time unit
+    (the fork's optional TUNITKV line) and return it; otherwise leave the
+    line unread and return ``""``."""
+    pos = f.tell()
+    tokens = _next_data_or_empty(f).split()
+    if tokens and tokens[0].upper() in IWFM_TIME_UNITS:
+        return tokens[0].upper()
+    f.seek(pos)
+    return ""
 
 
 class SubsidenceReader(ReaderMixin):
@@ -220,7 +251,8 @@ class SubsidenceReader(ReaderMixin):
         config.n_layers = n_layers
         self._line_num = 0
 
-        with open(filepath, encoding="utf-8") as f:
+        # In memory, so the optional TUNITKV line can be looked ahead at
+        with io.StringIO(filepath.read_text(encoding="utf-8")) as f:
             # Version header
             config.version = self._read_version(f)
 
@@ -337,6 +369,10 @@ class SubsidenceReader(ReaderMixin):
                     more = _next_data_or_empty(f)
                     if more:
                         config.conversion_factors.extend(float(x) for x in more.split())
+
+            # v5.0 (IWFM fork): optional time unit of the interbed Kv
+            if is_v50:
+                config.kv_time_unit = _read_optional_time_unit(f)
 
             # Read parameter data
             if config.n_parametric_grids == 0 and n_nodes > 0 and n_layers > 0:
@@ -673,6 +709,7 @@ def subsidence_config_from_nodes(
     hydrograph_specs: Sequence[SubsidenceHydrographSpec] = (),
     hydrograph_output_file: str = "",
     initial_heads: NDArray[np.float64] | None = None,
+    kv_time_unit: str = "",
 ) -> SubsidenceConfig:
     """Build a direct-input (non-parametric) :class:`SubsidenceConfig`.
 
@@ -707,12 +744,16 @@ def subsidence_config_from_nodes(
         ``i`` for node ID ``i + 1``. Default: IWFM starts the interbeds at
         the initial groundwater heads (after specified-head boundary
         conditions are applied to them).
+    kv_time_unit : str, optional
+        v5.0 time unit of ``kv_sub`` (e.g. ``"1DAY"``), written as the
+        TUNITKV line. Only the IWFM fork (2026.0.1848.rev, from commit
+        918a192) reads it; DWR's IWFM stops at it. Default: none.
 
     Notes
     -----
-    IWFM v5.0 uses the interbed vertical conductivity ``kv_sub`` as length
-    per *simulation time step*: unlike the aquifer parameters it has no
-    time unit and is not converted.
+    Without *kv_time_unit*, IWFM v5.0 uses the interbed vertical
+    conductivity ``kv_sub`` as length per *simulation time step*: unlike
+    the aquifer parameters it has no time unit and is not converted.
     """
     params = [
         SubsidenceNodeParams(
@@ -748,10 +789,16 @@ def subsidence_config_from_nodes(
                 f"initial_heads must have shape ({len(params)}, {n_layers}), "
                 f"got {np.shape(initial_heads)}"
             )
+    kv_time_unit = kv_time_unit.strip().upper()
+    if kv_time_unit:
+        if not is_v5:
+            raise ValueError("kv_time_unit needs subsidence version 5.0")
+        if kv_time_unit not in IWFM_TIME_UNITS:
+            raise ValueError(f"kv_time_unit {kv_time_unit!r} is not an IWFM time unit")
     if hydrograph_specs and not hydrograph_output_file:
         raise ValueError("hydrograph_output_file is required with hydrograph_specs")
     if "/" in hydrograph_output_file:
-        raise ValueError("IWFM ends a value at '/': use '' in hydrograph_output_file")
+        raise ValueError("IWFM ends a value at '/': use '\\' in hydrograph_output_file")
 
     return SubsidenceConfig(
         version=version,
@@ -760,6 +807,7 @@ def subsidence_config_from_nodes(
         interbed_dz=float(interbed_dz) if is_v5 and interbed_dz is not None else 0.0,
         n_parametric_grids=0,
         conversion_factors=[1.0] * (7 if is_v5 else 6),
+        kv_time_unit=kv_time_unit,
         n_hydrograph_outputs=len(hydrograph_specs),
         _raw_hydrograph_output_file=hydrograph_output_file,
         hydrograph_specs=list(hydrograph_specs),

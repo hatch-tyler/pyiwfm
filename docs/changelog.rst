@@ -12,6 +12,33 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 Added
 ~~~~~
 
+- **IWFM2OBS input of the IWFM fork** (integrated-water-flow-model
+  2026.0.1848.rev, commit d36a63f):
+
+  - A well printed in several layers is one hydrograph line per layer
+    with the same NAME; ``NAME%k`` still works. pyiwfm used to keep only
+    the last layer of such a name. ``hydrograph_series_ids`` gives the
+    series IDs (``NAME%k``, or ``NAME`` for a name in one layer).
+  - Subsidence hydrographs of one name are summed over the layers at
+    every model time step, so observations named ``NAME`` match.
+  - ``read_iwfm2obs_config`` reads the new multi-layer block (observation
+    well file, then FACTXY) as well as the former one (element, node,
+    stratigraphy and GW main files). It also records whether a block's
+    hydrograph line is ``AUTO`` or a ResultsExtract input file.
+  - ``iwfm2obs_from_model`` takes ``well_coord_factor`` (FACTXY) and
+    ``results_extract_inputs`` (ResultsExtract output in place of the
+    model's GW or subsidence hydrographs; ``read_results_extract_input``).
+    It loads the grid, stratigraphy and Kh from the model when a well
+    file is given and they are not passed (``preprocessor_file``, or the
+    preprocessor main file found next to the simulation folder; checked
+    on C2VSimFG with its 15,927-well file). CLI: ``--well-factxy``,
+    ``--results-extract-gw``.
+- **Interbed Kv time unit (TUNITKV)** for subsidence v5.0, read and
+  written as the IWFM fork does from commit 918a192: an optional line
+  after the conversion factors. ``SubsidenceConfig.kv_time_unit``,
+  ``subsidence_config_from_nodes(kv_time_unit=...)``. It is written only
+  when set, because DWR's IWFM cannot read it. Before this change, reading
+  a fork file that had the line failed with ``ValueError``.
 - **Stream inflows from Python** (``StreamInflow``, ``AppStream.inflows``,
   ``AppStream.add_inflow``). A model built in Python had no way to give a
   stream an inflow: the Stream main file only named an inflow file copied
@@ -193,6 +220,23 @@ Added
 Fixed
 ~~~~~
 
+- **IWFM2OBS multi-layer target** (the same bugs were fixed in the fork's
+  Fortran IWFM2OBS):
+
+  - Observation wells whose names start with C (``C_349836N...``) were
+    read as comments and dropped. The well file has no comment lines.
+  - The well file's LAYER column (``k``: layer ``k`` only) was ignored by
+    ``iwfm2obs_from_model``.
+  - A layer a well screens but has no hydrograph for counted as a head of
+    0. It is now an error naming the well and the layer. A name used
+    twice for one layer, a duplicated well, a LAYER of 0 and a short row
+    are errors too.
+  - A screen with no transmissive overlap (e.g. in an aquitard) went to
+    layer 1. It now goes to the layer nearest its mid point.
+  - The CLI's ``--well-spec`` never averaged layers because it did not
+    pass the grid, stratigraphy or Kh.
+  - Observations whose hydrograph has a plain name (one layer) were
+    dropped when other hydrographs used ``NAME%k``.
 - **Root zone soil parameters lost precision when written**, for models
   read from files as well as built in Python: wilting point to one
   decimal (0.12 became ``0.1``), field capacity, porosity, pore size

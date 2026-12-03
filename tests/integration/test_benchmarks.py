@@ -472,6 +472,19 @@ def test_terzaghi_hydrograph_output(terzaghi_run) -> None:  # noqa: ANN001
     np.testing.assert_allclose(hyd[1:], budget["CUM_SUBSIDENCE"] / case.area, rtol=5e-3)
 
 
+@pytest.mark.skipif(
+    not BENCHMARK_BIN, reason="TUNITKV is read by the IWFM fork only (IWFM_BENCHMARK_BIN)"
+)
+def test_terzaghi_kv_time_unit(tmp_path, benchmark_executables, terzaghi_run) -> None:  # noqa: ANN001
+    """The fork's TUNITKV line: Kv given per hour (1/24 of the per-day
+    value) gives the same compaction as Kv per daily time step."""
+    case = TerzaghiCase(interbed_kv=TerzaghiCase.interbed_kv / 24.0, kv_time_unit="1HOUR")
+    budget = _run_terzaghi(case, tmp_path / "Terzaghi", benchmark_executables)
+    _case, _dir, per_step = terzaghi_run
+    # Kv / 24 is written with 8 significant digits
+    np.testing.assert_allclose(budget["CUM_SUBSIDENCE"], per_step["CUM_SUBSIDENCE"], rtol=1e-6)
+
+
 @known_iwfm_bug("subsidence-neq-thinning")
 def test_terzaghi_equivalent_interbeds(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
     """NEQ equivalent interbeds compact NEQ times as much as one."""

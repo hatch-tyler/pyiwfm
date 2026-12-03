@@ -92,9 +92,13 @@ CLI Commands
    # Model mode with multi-layer target processing
    pyiwfm iwfm2obs --model C2VSimFG.in \
        --obs-gw gw_obs.smp --output-gw gw_out.smp \
-       --well-spec obs_wells.txt \
+       --well-spec obs_wells.txt --well-factxy 3.28084 \
        --multilayer-out GW_MultiLayer.out \
        --multilayer-ins GWHMultiLayer.ins
+
+   # GW hydrographs from a ResultsExtract run instead of the GW main file's
+   pyiwfm iwfm2obs --model C2VSimFG.in --obs-gw gw_obs.smp --output-gw gw_out.smp \
+       --results-extract-gw ResultsExtract_GW.in
 
    # Compute typical hydrographs
    pyiwfm calctyphyd --water-levels wl.smp --weights weights.txt --output typhyd.smp
@@ -104,6 +108,18 @@ CLI Commands
 
    # Deduplicate per-layer SMP output (strip %N suffixes)
    pyiwfm iwfm2obs --deduplicate-smp GW_OUT.smp --output GW_OUT_dedup.smp
+
+Hydrographs are matched to observations by NAME. A well printed in several
+layers has one hydrograph line per layer with the same NAME, as the IWFM
+fork's IWFM2OBS expects (the former ``NAME%1``, ``NAME%2`` naming still
+works); its series are ``NAME%k``. With ``--well-spec``, the heads of each
+listed well are averaged over the layers it screens, weighted by
+transmissivity. The grid, stratigraphy and Kh come from the simulation,
+and every layer with a weight needs a hydrograph. The well file has one
+header line, then ``NAME X Y ELEMENT BOS TOS LAYER`` per well. X and Y
+are multiplied by ``--well-factxy``. LAYER is ``-1`` to use the screen or
+``k`` for layer ``k`` only. Subsidence hydrographs of one name are summed
+over the layers.
 
 See the :doc:`/tutorials/calibration` tutorial for a complete walkthrough.
 

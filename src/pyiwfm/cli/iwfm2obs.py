@@ -48,6 +48,17 @@ def add_iwfm2obs_parser(subparsers: argparse._SubParsersAction) -> None:  # type
     p.add_argument("--well-spec", type=str, help="Multi-layer well specification file")
     p.add_argument("--multilayer-out", type=str, help="Multi-layer output file path")
     p.add_argument("--multilayer-ins", type=str, help="Multi-layer PEST .ins file path")
+    p.add_argument(
+        "--well-factxy",
+        type=float,
+        default=1.0,
+        help="Factor converting the well file's X, Y to model coordinates (FACTXY)",
+    )
+    p.add_argument(
+        "--results-extract-gw",
+        type=str,
+        help="ResultsExtract input file whose output replaces the model's GW hydrographs",
+    )
 
     # SMP deduplication
     p.add_argument(
@@ -152,6 +163,12 @@ def _run_model_mode(
         config=config,
         obs_well_spec_path=well_spec_path,
         multilayer_output_path=ml_out_path,
+        well_coord_factor=getattr(args, "well_factxy", 1.0),
+        results_extract_inputs=(
+            {"gw": Path(args.results_extract_gw)}
+            if getattr(args, "results_extract_gw", None)
+            else None
+        ),
     )
 
     # Generate PEST instruction file for multi-layer output if requested

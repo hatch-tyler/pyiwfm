@@ -116,6 +116,11 @@ def write_subsidence_main(config: SubsidenceConfig, filepath: Path | str) -> Pat
             factors_str = "  ".join(f"{cf:>14.8g}" for cf in config.conversion_factors)
             _write_value(f, factors_str, "Conversion factors")
 
+        # v5.0, fork 2026.0.1848.rev only: time unit of the interbed Kv
+        # (DWR's IWFM cannot read this line, so it is written only when set)
+        if is_v50 and config.kv_time_unit:
+            _write_value(f, config.kv_time_unit, "TUNITKV")
+
         # Write parameter data
         if config.n_parametric_grids == 0 and config.node_params:
             _write_subsidence_params(f, config, is_v50)

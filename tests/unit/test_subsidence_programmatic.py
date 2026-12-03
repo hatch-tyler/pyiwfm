@@ -127,6 +127,29 @@ class TestV50FileLayout:
         assert "FACTHSUB" not in path.read_text(encoding="utf-8")
         assert read_gw_subsidence(path, n_nodes=3, n_layers=2).initial_heads is None
 
+    def test_kv_time_unit_roundtrip(self, tmp_path: Path) -> None:
+        """The fork's optional TUNITKV line follows the conversion factors."""
+        cfg = subsidence_config_from_nodes(_nodes(), kv_time_unit="1day")
+        path = write_subsidence_main(cfg, tmp_path / "Subs.dat")
+        tags = _data_tags(path)
+        assert tags[tags.index("TUNITKV") - 1] == "Conversion factors"
+
+        back = read_gw_subsidence(path, n_nodes=3, n_layers=2)
+        assert back.kv_time_unit == "1DAY"
+        assert [p.node_id for p in back.node_params] == [1, 2, 3]
+        assert back.node_params[2].kv_sub == pytest.approx([2.5e-5, 2.5e-5])
+
+    def test_no_kv_time_unit_by_default(self, tmp_path: Path) -> None:
+        path = write_subsidence_main(subsidence_config_from_nodes(_nodes()), tmp_path / "S.dat")
+        assert "TUNITKV" not in path.read_text(encoding="utf-8")
+        assert read_gw_subsidence(path, n_nodes=3, n_layers=2).kv_time_unit == ""
+
+    def test_kv_time_unit_checks(self) -> None:
+        with pytest.raises(ValueError, match="version 5.0"):
+            subsidence_config_from_nodes(_nodes(delay=False), kv_time_unit="1DAY")
+        with pytest.raises(ValueError, match="not an IWFM time unit"):
+            subsidence_config_from_nodes(_nodes(), kv_time_unit="7DAY")
+
     def test_ic_file_interbed_heads_roundtrip(self, tmp_path: Path) -> None:
         cfg = subsidence_config_from_nodes(_nodes())
         cfg._raw_ic_file = "SubsIC.dat"
