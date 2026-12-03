@@ -6,7 +6,6 @@ and full model write orchestration.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -106,7 +105,7 @@ class TestModelWriteConfig:
         """Reference to child directory uses subdir/filename."""
         config = ModelWriteConfig(output_dir=tmp_path)
         rel = config.get_relative_path("simulation_main", "gw_main")
-        expected = os.path.join("GW", "GW_MAIN.dat")
+        expected = r"GW\GW_MAIN.dat"
         assert rel == expected
 
     def test_get_relative_path_sibling_directory(self, tmp_path: Path) -> None:
@@ -114,7 +113,7 @@ class TestModelWriteConfig:
         config = ModelWriteConfig(output_dir=tmp_path)
         # gw_main -> stream_main: from GW/ to Stream/
         rel = config.get_relative_path("gw_main", "stream_main")
-        expected = os.path.join("..", "Stream", "Stream_MAIN.dat")
+        expected = r"..\Stream\Stream_MAIN.dat"
         assert rel == expected
 
     def test_get_relative_path_deep_custom_paths(self, tmp_path: Path) -> None:
@@ -124,7 +123,7 @@ class TestModelWriteConfig:
         config.set_file("stream_main", "x/y/stream.dat")
         rel = config.get_relative_path("gw_main", "stream_main")
         # From a/b/c/ to x/y/ should be ../../../x/y/stream.dat
-        expected = os.path.join("..", "..", "..", "x", "y", "stream.dat")
+        expected = r"..\..\..\x\y\stream.dat"
         assert rel == expected
 
     def test_set_file(self, tmp_path: Path) -> None:
@@ -375,9 +374,8 @@ class TestCompleteModelWriter:
 
         sim_path = result.files["simulation_main"]
         content = sim_path.read_text()
-        # The sim main should reference GW main as GW/GW_MAIN.dat or GW\GW_MAIN.dat
-        gw_ref = os.path.join("GW", "GW_MAIN.dat")
-        assert gw_ref in content or gw_ref.replace("\\", "/") in content
+        # IWFM ends a value at '/': the reference is GW\GW_MAIN.dat on every OS
+        assert r"GW\GW_MAIN.dat" in content
 
     def test_output_dir_created_if_missing(self, tmp_path: Path, simple_model: IWFMModel) -> None:
         """Output directory is created if it doesn't exist."""
@@ -565,7 +563,7 @@ class TestRelativePathEdgeCases:
         config.set_file("simulation_main", "sim.in")
         config.set_file("gw_main", "gw/main.dat")
         rel = config.get_relative_path("simulation_main", "gw_main")
-        expected = os.path.join("gw", "main.dat")
+        expected = r"gw\main.dat"
         assert rel == expected
 
     def test_parent_directory(self, tmp_path: Path) -> None:
@@ -574,7 +572,7 @@ class TestRelativePathEdgeCases:
         config.set_file("gw_main", "gw/main.dat")
         config.set_file("simulation_main", "sim.in")
         rel = config.get_relative_path("gw_main", "simulation_main")
-        expected = os.path.join("..", "sim.in")
+        expected = r"..\sim.in"
         assert rel == expected
 
     def test_deeply_nested(self, tmp_path: Path) -> None:
@@ -583,7 +581,7 @@ class TestRelativePathEdgeCases:
         config.set_file("gw_main", "a/b/c/d/gw.dat")
         config.set_file("stream_main", "x/stream.dat")
         rel = config.get_relative_path("gw_main", "stream_main")
-        expected = os.path.join("..", "..", "..", "..", "x", "stream.dat")
+        expected = r"..\..\..\..\x\stream.dat"
         assert rel == expected
 
 

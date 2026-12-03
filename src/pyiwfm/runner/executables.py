@@ -337,6 +337,8 @@ class IWFMExecutableManager:
                     input="\n",
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",  # IWFM's banner need not be UTF-8
                     timeout=10,
                 )
                 # IWFM exes may return non-zero when given empty input,

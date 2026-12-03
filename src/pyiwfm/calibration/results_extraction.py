@@ -671,6 +671,8 @@ class FortranBackend:
                 cwd=str(cwd),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",  # IWFM's banner need not be UTF-8
                 timeout=300,
             )
             if proc.returncode != 0:

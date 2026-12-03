@@ -200,7 +200,7 @@ class TestComponentWriterMethods:
         writer.write_file_reference(buffer, Path("data/wells.dat"), "Wells file")
 
         result = buffer.getvalue()
-        assert "data/wells.dat" in result
+        assert r"data\wells.dat" in result
         assert "Wells file" in result
 
     def test_write_file_reference_none_path(self, tmp_path: Path) -> None:

@@ -120,13 +120,16 @@ def find_iwfm_executables(
     paths_to_search.append(pkg_dir.parent / "Bin")
     paths_to_search.append(pkg_dir.parent / "src" / "Bin")
 
-    # Executable name patterns (Windows and Unix)
+    # Executable name patterns (Windows and Unix); release builds before
+    # debug builds (_d, as the IWFM fork's Linux debug build names them)
     exe_suffix = ".exe" if sys.platform == "win32" else ""
     patterns = {
         "simulation": [
             f"Simulation_x64{exe_suffix}",
             f"Simulation{exe_suffix}",
             f"iwfm_simulation{exe_suffix}",
+            f"Simulation_x64_D{exe_suffix}",
+            f"Simulation_d{exe_suffix}",
         ],
         "simulation_parallel": [
             f"Simulation_PLL_x64{exe_suffix}",
@@ -136,6 +139,8 @@ def find_iwfm_executables(
             f"PreProcessor_x64{exe_suffix}",
             f"PreProcessor{exe_suffix}",
             f"iwfm_preprocessor{exe_suffix}",
+            f"PreProcessor_x64_D{exe_suffix}",
+            f"PreProcessor_d{exe_suffix}",
         ],
         "budget": [
             f"Budget_x64{exe_suffix}",
@@ -287,6 +292,10 @@ class IWFMRunner:
                 input=input_text,
                 capture_output=True,
                 text=True,
+                # IWFM's screen output need not be UTF-8 (the Windows opening
+                # banner is CP437 box drawing): never fail a run on decoding
+                encoding="utf-8",
+                errors="replace",
                 cwd=str(working_dir),
                 timeout=timeout,
                 env=run_env,
@@ -296,14 +305,18 @@ class IWFMRunner:
 
         except subprocess.TimeoutExpired as e:
             elapsed = datetime.now() - start_time
-            # With text=True, stdout/stderr are already strings
+            # The partial output of a timed-out run comes as bytes
             stdout = (
-                e.stdout if isinstance(e.stdout, str) else (e.stdout.decode() if e.stdout else "")
+                e.stdout
+                if isinstance(e.stdout, str)
+                else (e.stdout.decode("utf-8", errors="replace") if e.stdout else "")
             )
             stderr = (
                 e.stderr
                 if isinstance(e.stderr, str)
-                else (e.stderr.decode() if e.stderr else "Process timed out")
+                else (
+                    e.stderr.decode("utf-8", errors="replace") if e.stderr else "Process timed out"
+                )
             )
             return -1, stdout, stderr, elapsed
 

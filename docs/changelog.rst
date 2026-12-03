@@ -234,6 +234,30 @@ Added
 Fixed
 ~~~~~
 
+- **Models written on Linux could not be read by IWFM.** File names were
+  written with the OS separator (``ModelWriteConfig.get_relative_path``,
+  ``format_iwfm_path``, the ``iwfm_path`` template filter,
+  ``write_file_reference``, and file names read from a source model), so
+  on Linux they held ``/``, where IWFM ends a value. File names are now
+  written with ``\`` on every OS (``io.ascii.writer.to_iwfm_path``); on
+  Windows nothing changes except that ``write_file_reference`` and the
+  ``iwfm_path`` filter no longer turn ``\`` into ``/``.
+- **A run failed when IWFM printed non-UTF-8 text.** The runner decoded
+  the executables' screen output as UTF-8 (Linux) or cp1252 (Windows), and
+  IWFM's Windows opening banner is CP437 box drawing, so a run of an IWFM
+  build that prints it on Linux stopped with ``UnicodeDecodeError`` before
+  the model ran. Output is now decoded as UTF-8 with undecodable bytes
+  replaced (``IWFMRunner``, the executable check and ResultsExtract).
+- ``find_iwfm_executables`` also finds debug builds (``PreProcessor_d``,
+  ``Simulation_d``, ``*_x64_D``), after the release names.
+- **CI integration tests:** the pytest-xdist workers downloaded and
+  unpacked the sample model into one cache at the same time, and one
+  deleted the zip while others read it (``WinError 32``); they now take
+  turns under a lock file and unpack into a folder that is renamed into
+  place. The mutation round-trip tests looked for ``PreProcessor*.in``
+  case-sensitively (pyiwfm writes ``Preprocessor.in``), and the sample
+  model's full round-trip pipeline now skips where there is no IWFM build
+  (Linux).
 - **IWFM2OBS model values were dated one time step late.**
   ``iwfm2obs_from_model`` dated row ``i`` of a hydrograph file as the
   start date plus ``i`` steps (from an early version of the fork's

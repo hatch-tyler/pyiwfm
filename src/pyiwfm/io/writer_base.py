@@ -502,7 +502,8 @@ class ComponentWriter(TemplateWriter):
         if ref_path is None or str(ref_path).strip() == "":
             path_str = ""
         else:
-            path_str = str(ref_path).replace("\\", "/")
+            # IWFM ends a value at '/': write '\' separators
+            path_str = str(ref_path).replace("/", "\\")
 
         if description:
             file.write(f"{path_str:<60}  / {description}\n")

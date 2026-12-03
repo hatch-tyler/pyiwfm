@@ -123,7 +123,7 @@ def iwfm_path(path: str | Path, max_length: int = 1000) -> str:
     """
     Format a file path for IWFM input files.
 
-    IWFM uses forward slashes and has a maximum path length.
+    Separators are written as ``\\``: IWFM ends a value at ``/``.
 
     Args:
         path: File path
@@ -132,7 +132,7 @@ def iwfm_path(path: str | Path, max_length: int = 1000) -> str:
     Returns:
         Formatted path string
     """
-    path_str = str(path).replace("\\", "/")
+    path_str = str(path).replace("/", "\\")
     if len(path_str) > max_length:
         raise ValueError(f"Path exceeds maximum length of {max_length}: {path_str}")
     return path_str

@@ -193,7 +193,7 @@ class TestWritePath:
         p = Path("Simulation/GW_BC.dat")
         _write_path(buf, Path("."), p, "BCFL - Boundary conditions file")
         line = buf.getvalue()
-        assert str(p) in line
+        assert r"Simulation\GW_BC.dat" in line
         assert "/ BCFL - Boundary conditions file" in line
 
     def test_path_none(self):
@@ -214,7 +214,7 @@ class TestWritePath:
         line = buf.getvalue()
         # With no description, _write_value uses the no-description branch
         assert "/ " not in line
-        assert str(p) in line
+        assert r"some\file.dat" in line
 
     def test_path_none_no_description(self):
         buf = io.StringIO()
@@ -316,11 +316,11 @@ class TestWriteGWMainFileFull:
         outfile = tmp_path / "gw_main.dat"
         write_gw_main_file(full_config, outfile)
         content = outfile.read_text()
-        assert str(Path("Simulation/GW_BC.dat")) in content
+        assert r"Simulation\GW_BC.dat" in content
         assert "/ BCFL - Boundary conditions file" in content
-        assert str(Path("Simulation/GW_TD.dat")) in content
+        assert r"Simulation\GW_TD.dat" in content
         assert "/ TDFL - Tile drain file" in content
-        assert str(Path("Simulation/GW_OVR.dat")) in content
+        assert r"Simulation\GW_OVR.dat" in content
         assert "/ OVRWRTFL - Overwrite file" in content
 
     def test_none_paths_written_as_blank(self, tmp_path, full_config):
@@ -348,13 +348,13 @@ class TestWriteGWMainFileFull:
         outfile = tmp_path / "gw_main.dat"
         write_gw_main_file(full_config, outfile)
         content = outfile.read_text()
-        assert str(Path("Results/GW_Vel.out")) in content
+        assert r"Results\GW_Vel.out" in content
         assert "/ VELOUTFL" in content
-        assert str(Path("Results/GW_HeadAll.hdf")) in content
+        assert r"Results\GW_HeadAll.hdf" in content
         assert "/ GWALLOUTFL" in content
-        assert str(Path("Results/GW_Budget.hdf")) in content
+        assert r"Results\GW_Budget.hdf" in content
         assert "/ GWBUDFL" in content
-        assert str(Path("Results/GW_FinalHeads.dat")) in content
+        assert r"Results\GW_FinalHeads.dat" in content
         assert "/ FNGWFL" in content
 
     def test_debug_flag(self, tmp_path, full_config):
@@ -375,7 +375,7 @@ class TestWriteGWMainFileFull:
         # Check coord factor
         assert "/ FACTXY" in content
         # Check hydrograph output file
-        assert str(Path("Results/GW_Hydro.out")) in content
+        assert r"Results\GW_Hydro.out" in content
         assert "/ GWHYDOUTFL" in content
 
     def test_hydrograph_locations_format(self, tmp_path, full_config):
@@ -407,7 +407,7 @@ class TestWriteGWMainFileFull:
         write_gw_main_file(full_config, outfile)
         content = outfile.read_text()
         assert "/ NOUTF" in content
-        assert str(Path("Results/GW_FaceFlow.out")) in content
+        assert r"Results\GW_FaceFlow.out" in content
         assert "/ FCHYDOUTFL" in content
         assert "1  1  100  101  Face_A" in content
         assert "2  2  200  201  Face_B" in content

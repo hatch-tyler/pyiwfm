@@ -66,6 +66,15 @@ def write_value(f: TextIO, value: object, description: str = "") -> None:
         f.write(f"     {value}\n")
 
 
+def to_iwfm_path(path: Path | str) -> str:
+    """A file name with ``\\`` separators, as IWFM input files hold them.
+
+    Official IWFM ends a value at any ``/``, so a name written with ``/``
+    (as ``os.path.relpath`` and ``str(Path)`` give on Linux) is cut short.
+    """
+    return str(path).replace("/", "\\")
+
+
 def format_iwfm_path(path: Path | str | None, base_dir: Path | str) -> str:
     """File name as it can be written into an IWFM input file.
 
@@ -73,7 +82,8 @@ def format_iwfm_path(path: Path | str | None, base_dir: Path | str) -> str:
     whitespace: an absolute POSIX path such as ``/data/model/heads.bin``
     reads back as a blank value. Such paths are written relative to
     *base_dir*, the directory IWFM resolves the name against. Relative
-    paths and Windows absolute paths (``C:\\...``) are written unchanged.
+    paths and Windows absolute paths (``C:\\...``) are kept. Separators are
+    written as ``\\`` (:func:`to_iwfm_path`).
 
     Parameters
     ----------
@@ -85,9 +95,9 @@ def format_iwfm_path(path: Path | str | None, base_dir: Path | str) -> str:
     if path is None:
         return ""
     text = str(path)
-    if not text.startswith("/"):
-        return text
-    return os.path.relpath(text, base_dir)
+    if text.startswith("/"):
+        text = os.path.relpath(text, base_dir)
+    return to_iwfm_path(text)
 
 
 def ensure_parent_dir(filepath: Path) -> None:

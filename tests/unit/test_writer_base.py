@@ -377,7 +377,7 @@ class TestComponentWriter:
         )
         result = buffer.getvalue()
 
-        assert "path/to/file.dat" in result
+        assert r"path\to\file.dat" in result
         assert "Data file" in result
 
     def test_write_file_reference_none(self, tmp_path: Path) -> None:
@@ -875,7 +875,7 @@ class TestComponentWriterAdditional:
         assert "Whitespace" in result
 
     def test_write_file_reference_backslash_conversion(self, tmp_path: Path) -> None:
-        """Test write_file_reference converts backslashes to forward slashes."""
+        """write_file_reference keeps backslashes (IWFM ends a value at '/')."""
         writer = ConcreteComponentWriter(tmp_path)
 
         buffer = io.StringIO()
@@ -886,8 +886,8 @@ class TestComponentWriterAdditional:
         )
         result = buffer.getvalue()
 
-        assert "path/to/file.dat" in result
-        assert "\\" not in result
+        assert r"path\to\file.dat" in result
+        assert "/" not in result.split("file.dat")[0]
 
     def test_write_file_reference_no_description(self, tmp_path: Path) -> None:
         """Test write_file_reference without description."""
@@ -897,8 +897,8 @@ class TestComponentWriterAdditional:
         writer.write_file_reference(buffer, ref_path="some/file.dat")
         result = buffer.getvalue()
 
-        assert "some/file.dat" in result
-        assert "/" not in result.split("some/file.dat")[1] or result.strip().endswith(
+        assert r"some\file.dat" in result
+        assert "/" not in result.split(r"some\file.dat")[1] or result.strip().endswith(
             "some/file.dat"
         )
 

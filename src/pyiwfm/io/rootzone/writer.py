@@ -290,7 +290,7 @@ class RootZoneComponentWriter(TemplateWriter):
 
         # Build file paths
         rz_subdir = self.config.rootzone_subdir
-        prefix = (rz_subdir + "\\") if rz_subdir else ""
+        prefix = (rz_subdir.replace("/", "\\") + "\\") if rz_subdir else ""
         rf_file = f"{prefix}{self.config.return_flow_file}"
         ru_file = f"{prefix}{self.config.reuse_file}"
         ip_file = f"{prefix}{self.config.irig_period_file}"
@@ -317,7 +317,7 @@ class RootZoneComponentWriter(TemplateWriter):
                 if src_path is not None:
                     try:
                         rel = os.path.relpath(str(src_path), str(source_sim_dir))
-                        rel = str(Path(rel))  # OS-native separators
+                        rel = rel.replace("/", "\\")  # IWFM ends a value at '/'
                         if var_name == "nonponded":
                             nonponded_file = rel
                         elif var_name == "ponded":

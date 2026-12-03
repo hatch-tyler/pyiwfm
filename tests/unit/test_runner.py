@@ -222,6 +222,24 @@ class TestFindIWFMExecutables:
         exes = find_iwfm_executables(search_paths=[tmp_path])
         assert exes.simulation == exe_path
 
+    def test_unix_and_debug_build_names(self, tmp_path):
+        """A Linux Bin (PreProcessor, Simulation) or a debug build
+        (PreProcessor_d, Simulation_d) is found; release names come first."""
+        suffix = ".exe" if sys.platform == "win32" else ""
+        debug = tmp_path / "debug"
+        debug.mkdir()
+        for name in ("PreProcessor_d", "Simulation_d"):
+            (debug / f"{name}{suffix}").touch()
+        exes = find_iwfm_executables(search_paths=[debug])
+        assert exes.preprocessor == debug / f"PreProcessor_d{suffix}"
+        assert exes.simulation == debug / f"Simulation_d{suffix}"
+
+        for name in ("PreProcessor", "Simulation"):
+            (debug / f"{name}{suffix}").touch()
+        exes = find_iwfm_executables(search_paths=[debug])
+        assert exes.preprocessor == debug / f"PreProcessor{suffix}"
+        assert exes.simulation == debug / f"Simulation{suffix}"
+
     def test_with_env_var(self, tmp_path, monkeypatch):
         """Test finding executables via environment variable."""
         # Create mock executable
@@ -1066,3 +1084,25 @@ class TestZBudgetResultExtended:
         assert result.failed is True
         with pytest.raises(RuntimeError, match="Zone processing error"):
             result.raise_on_error()
+
+
+def test_non_utf8_screen_output_does_not_fail_the_run(tmp_path: Path, monkeypatch) -> None:
+    """IWFM's Windows opening banner is CP437 box drawing (byte 0xC9 ...): a
+    real process printing it must not raise UnicodeDecodeError."""
+    import subprocess
+
+    from pyiwfm.runner import runner as runner_mod
+
+    real_run = subprocess.run
+    # CP437 box drawing, and 0x81, which cp1252 (Windows' default) cannot decode
+    script = r"import sys; sys.stdout.buffer.write(b'\xc9\xcd\xbb\x81 IWFM\n'); sys.stdout.flush()"
+
+    def run_python(cmd, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        return real_run([sys.executable, "-c", script], **kwargs)
+
+    monkeypatch.setattr(runner_mod.subprocess, "run", run_python)
+    exe = tmp_path / "Simulation"
+    exe.touch()
+    rc, stdout, _stderr, _elapsed = IWFMRunner()._run_executable(exe, "\n", tmp_path)
+    assert rc == 0
+    assert "IWFM" in stdout

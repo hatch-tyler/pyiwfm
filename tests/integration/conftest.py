@@ -28,7 +28,10 @@ import logging
 import os
 import re
 import shutil
+import time
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib import request
 
@@ -136,35 +139,72 @@ def _download_sample_zip(zip_path: Path) -> bool:
     return False
 
 
+@contextmanager
+def _cache_lock(lock_path: Path, timeout: float = 1800.0) -> Iterator[None]:
+    """Hold an exclusive lock file, so that one pytest-xdist worker at a time
+    downloads and unpacks the sample model (each worker is its own pytest
+    session). A lock older than *timeout* seconds is taken as stale."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_path.stat().st_mtime > timeout:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except FileNotFoundError:
+                continue
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Timed out waiting for {lock_path}") from None
+            time.sleep(0.5)
+    try:
+        yield
+    finally:
+        os.close(fd)
+        lock_path.unlink(missing_ok=True)
+
+
 def _download_and_cache_sample_model() -> Path | None:
     """Download the IWFM release zip and cache its sample model locally.
 
     Returns the cached ``SampleModel/`` directory (which includes the
     official executables in ``Bin/``), or ``None`` if the download or
-    extraction fails.
+    extraction fails. Safe with pytest-xdist: the workers take turns under a
+    lock file, and the model is unpacked into a temporary folder that is
+    renamed into place, so ``SampleModel/`` exists only when complete.
     """
     sample_dir = _CACHE_DIR / "SampleModel"
     if sample_dir.exists() and any(sample_dir.iterdir()):
         return sample_dir
 
     _CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    zip_path = _CACHE_DIR / f"iwfm-{_SAMPLE_VERSION}.zip"
+    with _cache_lock(_CACHE_DIR / ".download.lock"):
+        # Another worker may have finished while this one waited
+        if sample_dir.exists() and any(sample_dir.iterdir()):
+            return sample_dir
 
-    if not zip_path.exists() and not _download_sample_zip(zip_path):
-        return None
+        zip_path = _CACHE_DIR / f"iwfm-{_SAMPLE_VERSION}.zip"
+        if not zip_path.exists() and not _download_sample_zip(zip_path):
+            return None
 
-    try:
-        with zipfile.ZipFile(zip_path) as zf:
-            ok = _extract_sample_model(zf, sample_dir)
-    except Exception:
-        logger.warning("Failed to extract IWFM sample model zip", exc_info=True)
-        ok = False
-    if not ok:
-        shutil.rmtree(sample_dir, ignore_errors=True)
-        return None
+        staging = _CACHE_DIR / "SampleModel.partial"
+        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                ok = _extract_sample_model(zf, staging)
+        except Exception:
+            logger.warning("Failed to extract IWFM sample model zip", exc_info=True)
+            ok = False
+        if not ok:
+            shutil.rmtree(staging, ignore_errors=True)
+            return None
 
-    # Clean up the zip to save disk space
-    zip_path.unlink(missing_ok=True)
+        shutil.rmtree(sample_dir, ignore_errors=True)  # an empty leftover
+        os.replace(staging, sample_dir)
+        # Clean up the zip to save disk space
+        zip_path.unlink(missing_ok=True)
     return sample_dir
 
 

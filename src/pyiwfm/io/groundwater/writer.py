@@ -273,7 +273,7 @@ class GWComponentWriter(TemplateWriter):
         Comment lines are decorative and don't affect data comparison.
         """
         subdir = self.config.gw_subdir
-        prefix = (subdir + "\\") if subdir else ""
+        prefix = (subdir.replace("/", "\\") + "\\") if subdir else ""
         raw = cfg.raw_paths
 
         # Helper to pad a value line
@@ -566,7 +566,7 @@ class GWComponentWriter(TemplateWriter):
 
         generation_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         subdir = self.config.gw_subdir
-        prefix = (subdir + "\\") if subdir else ""
+        prefix = (subdir.replace("/", "\\") + "\\") if subdir else ""
 
         # Get NOUTB data from model's GW component
         n_bc_output_nodes = getattr(gw, "n_bc_output_nodes", 0) if gw else 0
@@ -616,7 +616,7 @@ class GWComponentWriter(TemplateWriter):
 
         generation_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         subdir = self.config.gw_subdir
-        prefix = (subdir + "\\") if subdir else ""
+        prefix = (subdir.replace("/", "\\") + "\\") if subdir else ""
 
         context = {
             "generation_time": generation_time,
@@ -786,7 +786,8 @@ class GWComponentWriter(TemplateWriter):
             name = Path(raw.replace("\\", "/")).name or "SubsidenceIC.dat"
             subdir = self.config.gw_subdir
             subs_config = dataclasses.replace(
-                subs_config, _raw_ic_file=(subdir + "\\" if subdir else "") + name
+                subs_config,
+                _raw_ic_file=(subdir.replace("/", "\\") + "\\" if subdir else "") + name,
             )
             write_subsidence_ic(subs_config, self.config.gw_dir / name)
         elif subs_config._raw_ic_file or subs_config.ic_file:

@@ -210,7 +210,9 @@ class LakeComponentWriter(TemplateWriter):
         """Render the main lake file using Jinja2 template."""
         sep = "\\"
         max_elev_file = (
-            f"{self.config.lake_subdir}{sep}{self.config.max_elev_file}" if n_lakes > 0 else ""
+            f"{self.config.lake_subdir.replace('/', sep)}{sep}{self.config.max_elev_file}"
+            if n_lakes > 0
+            else ""
         )
 
         generation_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

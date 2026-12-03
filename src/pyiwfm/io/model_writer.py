@@ -325,7 +325,7 @@ class TimeSeriesCopier:
 
         # Step 5: Compute relative DSS file path from stub's directory
         dss_rel = os.path.relpath(dss_path, dest.parent)
-        dss_rel = str(Path(dss_rel))  # OS-native separators
+        dss_rel = dss_rel.replace("/", "\\")  # IWFM ends a value at '/'
 
         # Step 6: Create TimeSeriesDataConfig for stub file.
         # Use factor=1.0 because the data written to DSS already has

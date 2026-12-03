@@ -638,13 +638,14 @@ class ModelWriteConfig:
             to_key: File key of the referenced file.
 
         Returns:
-            Relative path string with OS-native separators.
+            Relative path string with ``\\`` separators (on every OS:
+            IWFM ends a value at ``/``).
         """
+        from pyiwfm.io.ascii.writer import to_iwfm_path
+
         from_dir = self.get_path(from_key).parent
         to_path = self.get_path(to_key)
-        rel = os.path.relpath(to_path, from_dir)
-        # IWFM Fortran reader uses OS-native separators
-        return str(Path(rel))
+        return to_iwfm_path(os.path.relpath(to_path, from_dir))
 
     def set_file(self, file_key: str, relative_path: str) -> None:
         """Set a custom path for a file key (relative to output_dir).

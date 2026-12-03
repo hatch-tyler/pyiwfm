@@ -405,7 +405,7 @@ class StreamComponentWriter(TemplateWriter):
         """Render version header and file path section using Jinja2 template."""
         subdir = self.config.stream_subdir
         if subdir:
-            prefix = subdir + "\\"
+            prefix = subdir.replace("/", "\\") + "\\"
         else:
             prefix = ""
         inflow_file = f"{prefix}{self.config.inflow_file}" if has_inflows else ""
@@ -754,6 +754,7 @@ C------------------------------------------------------------------------------
                     evap_file = os.path.relpath(evap_file, self.config.output_dir)
                 except ValueError:
                     pass  # different drive
+            evap_file = evap_file.replace("/", "\\")  # IWFM ends a value at '/'
 
         # Determine if evaporation is actually active
         has_evap_file = bool(evap_file and evap_file.strip())

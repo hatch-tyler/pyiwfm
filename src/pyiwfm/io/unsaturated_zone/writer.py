@@ -231,7 +231,7 @@ class UnsatZoneComponentWriter(TemplateWriter):
                 if val and os.path.isabs(val):
                     try:
                         val = os.path.relpath(val, str(sim_dir))
-                        val = str(Path(val))  # OS-native separators
+                        val = val.replace("/", "\\")  # IWFM ends a value at '/'
                     except ValueError:
                         pass
                 if attr_name == "budget_file":
