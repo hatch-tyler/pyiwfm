@@ -1034,133 +1034,116 @@ class Texture2Par:
         return result
 
     # ------------------------------------------------------------------
-    # IWFM file writing (uses pyiwfm native readers/writers)
+    # IWFM file writing
+    #
+    # Each writer copies a template input file and replaces the numbers of
+    # one parameter table, as Fortran Texture2Par does: everything else
+    # (comments, file names, conversion factors, other tables) is kept as
+    # it is. Values are written as the file holds them, i.e. before the
+    # file's conversion factors (which IWFM still applies). Tables are found
+    # by their shape and the model's node, element, watershed or stream
+    # node IDs; files in parametric-grid form have no such table and raise
+    # ValueError.
     # ------------------------------------------------------------------
 
-    def write_groundwater_file(
-        self,
-        input_path: Path,
-        output_path: Path,
-    ) -> None:
-        """Read GW file, replace aquifer params with computed values, write.
+    def _node_ids(self) -> list[int]:
+        return sorted(self.model.mesh.nodes)  # type: ignore[union-attr]
 
-        Parameters
-        ----------
-        input_path : Path
-            Original (template) groundwater file to read.
-        output_path : Path
-            Output path for modified groundwater file.
-        """
-        from pyiwfm.io.groundwater import GWMainFileReader
+    def _element_ids(self) -> list[int]:
+        return sorted(self.model.mesh.elements)  # type: ignore[union-attr]
 
-        logger.info("Reading GW template: %s", input_path)
-        reader = GWMainFileReader(str(input_path))  # type: ignore[call-arg]
-        config = reader.read()  # type: ignore[call-arg]
-
-        # Compute aquifer params
+    def write_groundwater_file(self, input_path: Path, output_path: Path) -> None:
+        """Copy the GW main file *input_path* to *output_path* with the
+        aquifer parameters (``PKH PS PN PV PL`` per node and layer) from
+        :meth:`compute_aquifer_params`: Kh, Ss, Sy, aquitard Kv (``AqtKv``,
+        kept when not computed) and aquifer Kv."""
         params = self.compute_aquifer_params()
-
-        # Update config with computed values
-        if config.aquifer_params is not None:
-            aq = config.aquifer_params
-            aq.kh[:] = params["Kh"]  # type: ignore[index]
-            aq.kv[:] = params["Kv"]  # type: ignore[index]
-            aq.specific_storage[:] = params["Ss"]  # type: ignore[index]
-            aq.specific_yield[:] = params["Sy"]  # type: ignore[index]
-
-            if "AqtKv" in params and hasattr(aq, "aquitard_kv"):
-                aq.aquitard_kv[:] = params["AqtKv"]  # type: ignore[index]
-
-        # Write modified config
-        from pyiwfm.io.groundwater.main_writer import write_gw_main_file
-
-        write_gw_main_file(config, str(output_path))
+        columns = {0: params["Kh"], 1: params["Ss"], 2: params["Sy"], 4: params["Kv"]}
+        if "AqtKv" in params:
+            columns[3] = params["AqtKv"]
+        _patch_layered_table(
+            Path(input_path),
+            Path(output_path),
+            self._node_ids(),
+            self._n_layers,
+            n_values=5,
+            columns=columns,
+            what="aquifer parameters",
+        )
         logger.info("Wrote GW file: %s", output_path)
 
-    def write_subsidence_file(
-        self,
-        input_path: Path,
-        output_path: Path,
-    ) -> None:
-        """Read subsidence file, replace SCE/SCI with computed values, write."""
-        from pyiwfm.io.groundwater.subsidence import SubsidenceReader
-
-        logger.info("Reading subsidence template: %s", input_path)
-        reader = SubsidenceReader(str(input_path))  # type: ignore[call-arg]
-        config = reader.read()  # type: ignore[call-arg]
-
+    def write_subsidence_file(self, input_path: Path, output_path: Path) -> None:
+        """Copy the subsidence file with the elastic and inelastic storage
+        coefficients (``SCE SCI``, the first two values per node and layer)
+        from :meth:`compute_subsidence_params` (v4.0 and v5.0 layouts)."""
         params = self.compute_subsidence_params()
-
-        # Update node params
-        if hasattr(config, "node_params") and config.node_params:
-            for i, np_obj in enumerate(config.node_params):
-                if i < params["SCE"].shape[0]:
-                    np_obj.elastic_sc = params["SCE"][i, :]  # type: ignore[assignment]
-                    np_obj.inelastic_sc = params["SCI"][i, :]  # type: ignore[assignment]
-
-        from pyiwfm.io.groundwater.subsidence_writer import write_subsidence_main
-
-        write_subsidence_main(config, str(output_path))
+        text = Path(input_path).read_text(encoding="latin-1")
+        version = _file_version(text)
+        # v4.0: SCE SCI DC DCMIN HC; v5.0 adds KV NEQ
+        widths = [7] if version.startswith("5") else [5] if version else [7, 5]
+        for k, n_values in enumerate(widths):
+            try:
+                _patch_layered_table(
+                    Path(input_path),
+                    Path(output_path),
+                    self._node_ids(),
+                    self._n_layers,
+                    n_values=n_values,
+                    columns={0: params["SCE"], 1: params["SCI"]},
+                    what="subsidence parameters",
+                )
+                break
+            except ValueError:
+                if k == len(widths) - 1:
+                    raise
         logger.info("Wrote subsidence file: %s", output_path)
 
-    def write_unsaturated_file(
-        self,
-        input_path: Path,
-        output_path: Path,
-    ) -> None:
-        """Read UZ file, replace PK/PN/PI with computed values, write."""
-        from pyiwfm.io.unsaturated_zone import UnsatZoneMainReader
-
-        logger.info("Reading UZ template: %s", input_path)
-        reader = UnsatZoneMainReader(str(input_path))  # type: ignore[call-arg]
-        config = reader.read()  # type: ignore[call-arg]
-
+    def write_unsaturated_file(self, input_path: Path, output_path: Path) -> None:
+        """Copy the unsaturated zone file with porosity, pore size index and
+        saturated K of each element and layer (``PN PI PK`` from
+        :meth:`compute_unsat_params`); layer thicknesses and Kunsat methods
+        are kept."""
         params = self.compute_unsat_params()
-
-        # Update element data
-        if hasattr(config, "element_data"):
-            for i, elem_data in enumerate(config.element_data):
-                if i < params["PK"].shape[0]:
-                    for lyr in range(min(len(elem_data.hyd_cond), params["PK"].shape[1])):
-                        elem_data.hyd_cond[lyr] = params["PK"][i, lyr]
-                        elem_data.total_porosity[lyr] = params["PN"][i, lyr]
-                        elem_data.lambda_param[lyr] = params["PI"][i, lyr]
-
-        from pyiwfm.io.unsaturated_zone.writer import UnsatZoneComponentWriter
-
-        writer = UnsatZoneComponentWriter(config)  # type: ignore[call-arg, arg-type]
-        writer.write_main(str(output_path))  # type: ignore[call-arg, arg-type]
+        pk, pn, pi = params["PK"], params["PN"], params["PI"]
+        lines = Path(input_path).read_text(encoding="latin-1").splitlines(keepends=True)
+        ids = self._element_ids()
+        n_uz = pk.shape[1]
+        rows = _find_rows(lines, ids, 1 + 5 * n_uz, "unsaturated zone parameters")
+        for k, (idx, tokens) in enumerate(rows):
+            for lyr in range(n_uz):
+                base = 1 + 5 * lyr
+                tokens[base + 1] = _fmt(pn[k, lyr])
+                tokens[base + 2] = _fmt(pi[k, lyr])
+                tokens[base + 3] = _fmt(pk[k, lyr])
+            lines[idx] = _join(lines[idx], tokens)
+        _write_lines(Path(output_path), lines)
         logger.info("Wrote UZ file: %s", output_path)
 
-    def write_rootzone_file(
-        self,
-        input_path: Path,
-        output_path: Path,
-    ) -> None:
-        """Read RZ file, replace K/PondedK/FC/WP with computed values, write."""
-        from pyiwfm.io.rootzone import RootZoneMainFileReader
-
-        logger.info("Reading RZ template: %s", input_path)
-        reader = RootZoneMainFileReader(str(input_path))  # type: ignore[call-arg]
-        config = reader.read()  # type: ignore[call-arg]
-
+    def write_rootzone_file(self, input_path: Path, output_path: Path) -> None:
+        """Copy the root zone main file with each element's wilting point,
+        field capacity, saturated K and ponded K (from
+        :meth:`compute_rootzone_params`). The soil table layout follows the
+        file's version (v4.0 to v4.13); ponded K is written where the row
+        has the column."""
         params = self.compute_rootzone_params()
-
-        # Update soil params
-        if hasattr(config, "soil_params"):
-            sorted_elem_ids = sorted(config.soil_params.keys())
-            for i, eid in enumerate(sorted_elem_ids):
-                if i < len(params["K"]):
-                    sp = config.soil_params[eid]
-                    sp.saturated_kv = params["K"][i]
-                    sp.k_ponded = params["PondedK"][i]
-                    sp.field_capacity = params["FC"][i]
-                    sp.wilting_point = params["WP"][i]
-
-        from pyiwfm.io.rootzone.writer import RootZoneComponentWriter
-
-        writer = RootZoneComponentWriter(config)  # type: ignore[call-arg, arg-type]
-        writer.write_main(str(output_path))  # type: ignore[call-arg, arg-type]
+        text = Path(input_path).read_text(encoding="latin-1")
+        version = _file_version(text)
+        lines = text.splitlines(keepends=True)
+        ids = self._element_ids()
+        rows = _find_rows(lines, ids, None, "root zone soil parameters", min_values=10)
+        major_minor = tuple(int(v) for v in (version.split(".") + ["0"])[:2]) if version else (4, 0)
+        v412 = major_minor[0] > 4 or (major_minor[0] == 4 and major_minor[1] >= 12)
+        v41 = major_minor[0] > 4 or (major_minor[0] == 4 and major_minor[1] >= 1)
+        for k, (idx, tokens) in enumerate(rows):
+            tokens[1] = _fmt(params["WP"][k])
+            tokens[2] = _fmt(params["FC"][k])
+            tokens[5] = _fmt(params["K"][k])
+            if v412:
+                tokens[6] = _fmt(params["PondedK"][k])
+            elif len(tokens) == (14 if v41 else 13):  # optional KPonded last
+                tokens[-1] = _fmt(params["PondedK"][k])
+            lines[idx] = _join(lines[idx], tokens)
+        _write_lines(Path(output_path), lines)
         logger.info("Wrote RZ file: %s", output_path)
 
     def write_streams_file(
@@ -1169,26 +1152,41 @@ class Texture2Par:
         output_path: Path,
         reach_multipliers: dict[int, float] | None = None,
     ) -> None:
-        """Read streams file, apply CSTRM multipliers, write."""
-        from pyiwfm.io.streams import StreamsReader  # type: ignore[attr-defined]
-
-        logger.info("Reading streams template: %s", input_path)
-        reader = StreamsReader(str(input_path))
-        config = reader.read()
-
-        if reach_multipliers and hasattr(config, "nodes"):
-            for node_id, node in config.nodes.items():
-                # Find which reach this node belongs to
-                for reach_id, reach in config.reaches.items():
-                    if node_id in range(reach.upstream_node, reach.downstream_node + 1):
-                        if reach_id in reach_multipliers:
-                            node.conductivity *= reach_multipliers[reach_id]
-                        break
-
-        from pyiwfm.io.streams.writer import StreamComponentWriter
-
-        writer = StreamComponentWriter(config)  # type: ignore[call-arg]
-        writer.write_main(str(output_path))  # type: ignore[call-arg, arg-type]
+        """Copy the stream main file with the streambed conductivity
+        (CSTRM) of every node of reach ``r`` multiplied by
+        ``reach_multipliers[r]``. Reaches come from the model's stream
+        component."""
+        text = Path(input_path).read_text(encoding="latin-1")
+        lines = text.splitlines(keepends=True)
+        streams = getattr(self.model, "streams", None)
+        if not reach_multipliers:
+            _write_lines(Path(output_path), lines)
+            return
+        if streams is None:
+            raise ValueError("write_streams_file: the model has no stream component (reaches)")
+        version = _file_version(text) or "4.0"
+        major_minor = tuple(int(v) for v in (version.split(".") + ["0"])[:2])
+        # Bed parameter rows: v4.0 IR CSTRM DSTRM WETPR; v4.1 and v5.0
+        # IR CSTRM DSTRM; v4.2/v4.21 IR WETPR IRGW CSTRM DSTRM
+        if major_minor >= (5, 0) or major_minor == (4, 1):
+            n_values, col = 3, 1
+        elif major_minor >= (4, 2):
+            n_values, col = 5, 3
+        else:
+            n_values, col = 4, 1
+        node_ids = sorted(streams.nodes)
+        factor = {}
+        for reach in streams.iter_reaches():
+            mult = reach_multipliers.get(reach.id)
+            if mult is not None:
+                for node in streams.get_nodes_in_reach(reach.id):
+                    factor[node.id] = mult
+        rows = _find_rows(lines, node_ids, n_values, "stream bed parameters")
+        for nid, (idx, tokens) in zip(node_ids, rows, strict=True):
+            if nid in factor:
+                tokens[col] = _fmt(float(tokens[col]) * factor[nid])
+                lines[idx] = _join(lines[idx], tokens)
+        _write_lines(Path(output_path), lines)
         logger.info("Wrote streams file: %s", output_path)
 
     def write_small_watersheds_file(
@@ -1197,27 +1195,37 @@ class Texture2Par:
         output_path: Path,
         watershed_params: dict[int, dict[str, float]] | None = None,
     ) -> None:
-        """Read small watersheds file, apply SWKS/GWKS values, write."""
-        from pyiwfm.io.small_watershed import SmallWatershedMainReader
-
-        logger.info("Reading small watersheds template: %s", input_path)
-        reader = SmallWatershedMainReader(str(input_path))  # type: ignore[call-arg]
-        config = reader.read()  # type: ignore[call-arg]
-
-        if watershed_params and hasattr(config, "aquifer_params"):
-            for i, aq_param in enumerate(config.aquifer_params):
-                ws_id = i + 1  # 1-based
-                if ws_id in watershed_params:
-                    wp = watershed_params[ws_id]
-                    if "SWKS" in wp:
-                        aq_param.surface_flow_coeff = wp["SWKS"]
-                    if "GWKS" in wp:
-                        aq_param.baseflow_coeff = wp["GWKS"]
-
-        from pyiwfm.io.small_watershed.writer import SmallWatershedComponentWriter
-
-        writer = SmallWatershedComponentWriter(config)  # type: ignore[call-arg, arg-type]
-        writer.write_main(str(output_path))  # type: ignore[call-arg, arg-type]
+        """Copy the small watershed file with the surface flow and baseflow
+        recession coefficients (``{"SWKS": .., "GWKS": ..}`` per watershed
+        ID) in the aquifer parameter rows (``ID GWTHRESHOLD MAXGWSTOR SWKS
+        GWKS``)."""
+        lines = Path(input_path).read_text(encoding="latin-1").splitlines(keepends=True)
+        if watershed_params:
+            entries = _data_entries(lines)
+            # the aquifer rows are the last run of 5-value rows with IDs
+            runs: list[list[tuple[int, list[str]]]] = []
+            current: list[tuple[int, list[str]]] = []
+            for idx, tokens in entries:
+                if len(tokens) == 5 and _is_int(tokens[0]):
+                    current.append((idx, tokens))
+                else:
+                    if current:
+                        runs.append(current)
+                    current = []
+            if current:
+                runs.append(current)
+            if not runs:
+                raise ValueError("write_small_watersheds_file: no aquifer parameter rows found")
+            for idx, tokens in runs[-1]:
+                wp = watershed_params.get(int(tokens[0]))
+                if not wp:
+                    continue
+                if "SWKS" in wp:
+                    tokens[3] = _fmt(wp["SWKS"])
+                if "GWKS" in wp:
+                    tokens[4] = _fmt(wp["GWKS"])
+                lines[idx] = _join(lines[idx], tokens)
+        _write_lines(Path(output_path), lines)
         logger.info("Wrote small watersheds file: %s", output_path)
 
     # ------------------------------------------------------------------
@@ -1271,3 +1279,148 @@ class Texture2Par:
         if loaded:
             logger.info("Loaded kriging factors from %s", path)
         return loaded
+
+
+# ---------------------------------------------------------------------------
+# Template table patching (IWFM input files)
+# ---------------------------------------------------------------------------
+
+_COMMENT_START = ("C", "c", "*")
+
+
+def _file_version(text: str) -> str:
+    """Version from the ``#4.12`` header line (the first line starting with
+    ``#``, before any data), else ''."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            parts = stripped[1:].split()
+            return parts[0] if parts else ""
+        if stripped and not stripped.startswith(_COMMENT_START):
+            return ""  # data before any version line
+    return ""
+
+
+def _is_int(token: str) -> bool:
+    try:
+        int(token)
+    except ValueError:
+        return False
+    return True
+
+
+def _data_entries(lines: list[str]) -> list[tuple[int, list[str]]]:
+    """(line index, value tokens) of every data line (comments, blank lines
+    and the ``/ description`` tail left out)."""
+    out = []
+    for idx, line in enumerate(lines):
+        if not line.strip() or line[:1] in _COMMENT_START or line.lstrip().startswith("#"):
+            continue
+        value = line.split(" /")[0].split("\t/")[0]
+        tokens = value.split()
+        if tokens:
+            out.append((idx, tokens))
+    return out
+
+
+def _find_rows(
+    lines: list[str],
+    ids: list[int],
+    n_tokens: int | None,
+    what: str,
+    min_values: int = 2,
+) -> list[tuple[int, list[str]]]:
+    """The run of consecutive data rows whose first values are *ids* (in
+    order) with *n_tokens* values each (or at least *min_values* when
+    *n_tokens* is None)."""
+    entries = _data_entries(lines)
+    n = len(ids)
+    first = str(ids[0])
+
+    def fits(tokens: list[str], expected_id: int) -> bool:
+        if not tokens or not _is_int(tokens[0]) or int(tokens[0]) != expected_id:
+            return False
+        if n_tokens is None:
+            return len(tokens) >= min_values
+        return len(tokens) == n_tokens
+
+    for start, (_idx, tokens) in enumerate(entries):
+        if tokens[0] != first or start + n > len(entries):
+            continue
+        block = entries[start : start + n]
+        if all(fits(tok, eid) for (_i, tok), eid in zip(block, ids, strict=True)):
+            return [(i, list(tok)) for i, tok in block]
+    raise ValueError(f"{what}: no table of {n} rows with the model's IDs found in the file")
+
+
+def _patch_layered_table(
+    input_path: Path,
+    output_path: Path,
+    ids: list[int],
+    n_layers: int,
+    n_values: int,
+    columns: dict[int, NDArray[np.float64]],
+    what: str,
+) -> None:
+    """Replace values in a per-node, per-layer table: the first row of a
+    node is ``ID v1..vn``, the next ``n_layers - 1`` rows ``v1..vn``.
+    *columns* maps a value position (0-based) to an array (n_ids, n_layers)."""
+    lines = input_path.read_text(encoding="latin-1").splitlines(keepends=True)
+    entries = _data_entries(lines)
+    n = len(ids)
+    block_len = n * n_layers
+    found = None
+    for start, (_idx, tokens) in enumerate(entries):
+        if tokens[0] != str(ids[0]) or len(tokens) != n_values + 1:
+            continue
+        block = entries[start : start + block_len]
+        if len(block) < block_len:
+            break
+        ok = True
+        for k, nid in enumerate(ids):
+            group = block[k * n_layers : (k + 1) * n_layers]
+            head = group[0][1]
+            if len(head) != n_values + 1 or not _is_int(head[0]) or int(head[0]) != nid:
+                ok = False
+                break
+            if any(len(tok) != n_values for _i, tok in group[1:]):
+                ok = False
+                break
+        if ok:
+            found = block
+            break
+    if found is None:
+        raise ValueError(
+            f"{what}: no per-node table for {n} nodes and {n_layers} layers found "
+            "(parametric grids are not supported)"
+        )
+    for k in range(n):
+        for lyr in range(n_layers):
+            idx, tokens = found[k * n_layers + lyr]
+            tokens = list(tokens)
+            offset = 1 if lyr == 0 else 0
+            for col, values in columns.items():
+                tokens[offset + col] = _fmt(values[k, lyr])
+            lines[idx] = _join(lines[idx], tokens)
+    _write_lines(output_path, lines)
+
+
+def _fmt(value: float) -> str:
+    return f"{float(value):.8g}"
+
+
+def _join(original: str, tokens: list[str]) -> str:
+    """The line with its values replaced by *tokens* (indentation, a
+    ``/ description`` tail and the line ending kept)."""
+    body = original.rstrip("\r\n")
+    ending = original[len(body) :]
+    indent = body[: len(body) - len(body.lstrip())]
+    cut = body.find(" /")
+    tail = body[cut:] if cut >= 0 else ""
+    return indent + "  ".join(f"{t:>12}" for t in tokens) + tail + ending
+
+
+def _write_lines(path: Path, lines: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="latin-1") as f:
+        f.writelines(lines)

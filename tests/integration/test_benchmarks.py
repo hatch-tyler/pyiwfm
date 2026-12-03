@@ -1414,42 +1414,62 @@ def test_fao56_error_falls_with_the_time_step(fao56_run) -> None:  # noqa: ANN00
 UZ_Q1, UZ_Q2, UZ_DAYS = 0.005, 0.01, 3000
 
 
-@pytest.fixture(scope="module")
-def uz_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
-    """Root zone and 20 unsaturated layers (5 ft) at steady drainage of
-    UZ_Q1 (IWFM's conductivity), then rain of UZ_Q2 (no runoff or ET)."""
-    theta1 = campbell_moisture(UZ_Q1, 1.0, 0.45, 0.6, fast=True)
-    case = NativeRootZoneCase(
+UZ_SOIL = {"k_sat": 1.0, "porosity": 0.45, "pore_size_index": 0.6}
+
+
+def _uz_case(theta1: float, days: int) -> NativeRootZoneCase:
+    return NativeRootZoneCase(
         cn=(30.0,) * 4,
         ia=(0.2,) * 4,
         initial_moisture=(theta1,) * 4,
         k_sat=1.0,
-        precip=(UZ_Q2,) * UZ_DAYS,
-        days=UZ_DAYS,
+        precip=(UZ_Q2,) * days,
+        days=days,
         uz_layers=20,
         uz_layer_thickness=5.0,
         uz_k_sat=1.0,
         uz_initial_moisture=theta1,
         water_table=900.0,
     )
-    model_dir = tmp_path_factory.mktemp("uz") / "UnsatZone"
-    _write_and_run(build_native_rootzone_model(case), model_dir, benchmark_executables)
+
+
+def _uz_outflow(case: NativeRootZoneCase, model_dir: Path, exes) -> np.ndarray:  # noqa: ANN001
+    _write_and_run(build_native_rootzone_model(case), model_dir, exes)
     gw = BudgetReader(model_dir / "Results" / "GW.hdf")
     entire = gw.get_dataframe(len(gw.locations) - 1)
-    area = 4.0 * case.element_area
-    outflow = entire["DEEP_PERC"].to_numpy() / area  # ft/day into the aquifer
-    return case, model_dir, outflow
+    return entire["DEEP_PERC"].to_numpy() / (4.0 * case.element_area)  # ft/day
+
+
+@pytest.fixture(scope="module")
+def uz_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    """Root zone and 20 unsaturated layers (5 ft) at steady drainage of
+    UZ_Q1, then rain of UZ_Q2 (no runoff or ET).
+
+    The steady moisture depends on the build's conductivity (IWFM
+    2026.0.1848's is up to 6% high, KNOWN_IWFM_BUGS["fast-exp-kunsat"]): a
+    2-day probe started at the moisture of the approximate conductivity
+    drains at UZ_Q1 only on a build that uses it. The run then starts at
+    the build's own steady moisture."""
+    exes = benchmark_executables
+    theta_fast = campbell_moisture(UZ_Q1, **UZ_SOIL, fast=True)
+    probe = _uz_outflow(_uz_case(theta_fast, 2), tmp_path_factory.mktemp("uz_probe") / "P", exes)
+    fast = abs(probe[0] - UZ_Q1) < 1e-3 * UZ_Q1
+    theta1 = campbell_moisture(UZ_Q1, **UZ_SOIL, fast=fast)
+    case = _uz_case(theta1, UZ_DAYS)
+    model_dir = tmp_path_factory.mktemp("uz") / "UnsatZone"
+    outflow = _uz_outflow(case, model_dir, exes)
+    return case, model_dir, outflow, fast
 
 
 def test_unsaturated_zone_kinematic_wave(uz_run) -> None:  # noqa: ANN001
     """A step in percolation through 100 ft of vadose zone (kinematic
     wave): the outflow keeps the old rate until the front arrives, near
     L dtheta / dq; the column stores (theta2 - theta1) L, theta from the
-    conductivity, whatever the layering; then outflow equals inflow."""
-    case, _model_dir, outflow = uz_run
-    fast = {"k_sat": 1.0, "porosity": 0.45, "pore_size_index": 0.6, "fast": True}
-    theta1 = campbell_moisture(UZ_Q1, **fast)
-    theta2 = campbell_moisture(UZ_Q2, **fast)
+    build's conductivity, whatever the layering; then outflow equals
+    inflow."""
+    case, _model_dir, outflow, fast = uz_run
+    theta1 = campbell_moisture(UZ_Q1, **UZ_SOIL, fast=fast)
+    theta2 = campbell_moisture(UZ_Q2, **UZ_SOIL, fast=fast)
     column = case.root_depth + (1000.0 - case.water_table)  # root zone + vadose zone
     expected = (theta2 - theta1) * column
     stored = float(np.sum(UZ_Q2 - outflow))
@@ -1465,7 +1485,7 @@ def test_unsaturated_zone_kinematic_wave(uz_run) -> None:  # noqa: ANN001
 def test_unsaturated_conductivity_is_campbell(uz_run) -> None:  # noqa: ANN001
     """At steady drainage of q the vadose zone holds Campbell's moisture
     for q (IWFM's FinalUZ.out, four decimals)."""
-    _case, model_dir, _outflow = uz_run
+    _case, model_dir, _outflow, _fast = uz_run
     rows = [
         [float(v) for v in ln.split()[1:]]
         for ln in (model_dir / "Results" / "FinalUZ.out").read_text().splitlines()

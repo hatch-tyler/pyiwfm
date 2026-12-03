@@ -364,6 +364,19 @@ Fixed
   hourly steps): IWFM applies the first record at start-up and then
   converts all specified flows to the time step. Official 2026.0.1848 and
   the fork.
+- **Texture2Par could not write its files.** ``write_groundwater_file``,
+  ``write_subsidence_file``, ``write_unsaturated_file``,
+  ``write_rootzone_file``, ``write_streams_file`` and
+  ``write_small_watersheds_file`` called readers and writers with arguments
+  they do not take (and a reader that does not exist), hidden by
+  ``type: ignore``. Each now copies the template file and replaces only its
+  parameter table, as the Fortran Texture2Par does: aquifer Kh, Ss, Sy, Kv
+  and aquitard Kv per node and layer; subsidence SCE/SCI (v4.0 and v5.0);
+  unsaturated zone porosity, pore size index and K; root zone WP, FC, K and
+  ponded K (v4.0 to v4.13); streambed conductivity times a per-reach
+  multiplier (v4.0 to v5.0); small watershed SWKS/GWKS. Values are written
+  as the file holds them (before its conversion factors); a table that is
+  not found (e.g. parametric grids) raises ``ValueError``.
 - **IWFM bug found by the benchmarks** (``fast-exp-kunsat``): IWFM
   evaluates the unsaturated hydraulic conductivity (Campbell and van
   Genuchten, root zone and unsaturated zone) with a bit-level exp
