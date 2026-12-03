@@ -47,6 +47,7 @@ class IWFMHydrographReader:
         self._layers: list[int] = []
         self._node_ids: list[int] = []
         self._times: list[str] = []
+        self._dates: list[str] = []
         self._data: NDArray[np.float64] = np.empty((0, 0))
         self._parsed = False
         self._parse()
@@ -104,6 +105,7 @@ class IWFMHydrographReader:
 
         # Parse data lines: "MM/DD/YYYY_HH:MM  val1  val2  ..."
         times: list[str] = []
+        dates: list[str] = []
         rows: list[list[float]] = []
 
         for dline in data_lines:
@@ -117,6 +119,13 @@ class IWFMHydrographReader:
                 continue
 
             times.append(dt.isoformat())
+            # Date as written (09/30/1974_24:00 -> 1974-09-30)
+            mdy = time_str.split("_")[0].split("/")
+            dates.append(
+                f"{mdy[2]}-{mdy[0].zfill(2)}-{mdy[1].zfill(2)}"
+                if len(mdy) == 3
+                else dt.date().isoformat()
+            )
             vals = []
             for v in parts[1:]:
                 try:
@@ -133,6 +142,7 @@ class IWFMHydrographReader:
                     r.append(float("nan"))
             self._data = np.array(rows, dtype=np.float64)
             self._times = times
+            self._dates = dates
             self._parsed = True
 
             logger.info(
@@ -156,6 +166,16 @@ class IWFMHydrographReader:
     def times(self) -> list[str]:
         """ISO 8601 datetime strings for each timestep."""
         return self._times
+
+    @property
+    def dates(self) -> NDArray[np.datetime64]:
+        """Date of each timestep as written, at 00:00 (``datetime64[s]``).
+
+        ``09/30/1974_24:00`` (the end of September 30) gives 1974-09-30,
+        where :attr:`times` gives 1974-10-01T00:00. IWFM2OBS labels model
+        values this way.
+        """
+        return np.array(self._dates, dtype="datetime64[s]")
 
     @property
     def hydrograph_ids(self) -> list[int]:

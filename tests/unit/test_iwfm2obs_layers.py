@@ -144,12 +144,19 @@ class TestInputFile:
         assert cfg.multilayer_elements_file == ""
 
     def test_former_multilayer_layout(self, tmp_path: Path) -> None:
+        # The former IWFM2OBS used the node coordinates without FACT, so the
+        # well X, Y are in node-file units: FACTXY is the node file's FACT
+        (tmp_path / "Nd.dat").write_text(
+            "C nodes\n  2  / ND\n  3.2808  / FACT\n  1  0.0  0.0\n  2  1.0  1.0\n",
+            encoding="utf-8",
+        )
         cfg = read_iwfm2obs_config(
             self._write(
                 tmp_path, "GW.smp", "  Y\n  wells.dat\n  El.dat\n  Nd.dat\n  St.dat\n  GW.dat\n"
-            )
+            ),
+            base_dir=tmp_path,
         )
-        assert cfg.multilayer_factxy == 1.0
+        assert cfg.multilayer_factxy == pytest.approx(3.2808)
         assert cfg.multilayer_elements_file == "El.dat"
         assert cfg.multilayer_gw_main_file == "GW.dat"
         assert not cfg.gw.is_auto and not cfg.gw.results_extract
@@ -161,7 +168,8 @@ class TestInputFile:
             "  1 0 1 100.0 200.0 C_W1\n  2 0 2 100.0 200.0 C_W1\n",
             encoding="utf-8",
         )
-        cfg = read_iwfm2obs_config(self._write(tmp_path, "RE.in", "  N\n"))
+        # Relative paths are taken from the folder IWFM2OBS runs in
+        cfg = read_iwfm2obs_config(self._write(tmp_path, "RE.in", "  N\n"), base_dir=tmp_path)
         assert cfg.gw.results_extract
         assert not is_results_extract_input(tmp_path / "missing.in")
 
@@ -283,3 +291,113 @@ def test_missing_screened_layer_is_an_error(tmp_path: Path) -> None:
     d = _model(tmp_path, [("W1", 1, 100.0), ("C_W2", 1, 50.0)])
     with pytest.raises(ValueError, match="W1 screens layer 2"):
         _run(d)
+
+
+def test_model_values_dated_by_their_time_stamp(tmp_path: Path) -> None:
+    """The first row of a GW hydrograph file is the initial state at the
+    start date; each row is dated by its time stamp (02/29/2020_24:00 ->
+    02/29/2020), not by counting steps from the start date."""
+    d = _model(tmp_path, [("C_W2", 1, 0.0)])
+    (d / "GW_Hyd.out").write_text(
+        "*  HYDROGRAPH ID  1\n"
+        "01/31/2020_24:00  10.0\n02/29/2020_24:00  20.0\n03/31/2020_24:00  40.0\n",
+        encoding="utf-8",
+    )
+    (d / "obs.smp").write_text(
+        " C_W2  02/29/2020   00:00:00   0.0\n C_W2  03/15/2020   00:00:00   0.0\n",
+        encoding="utf-8",
+    )
+    results = iwfm2obs_from_model(
+        simulation_main_file=d / "Sim.in",
+        obs_smp_paths={"gw": d / "obs.smp"},
+        output_paths={"gw": d / "out.smp"},
+    )
+    values = results["gw"]["C_W2"].values
+    assert values[0] == pytest.approx(20.0)
+    assert values[1] == pytest.approx(20.0 + 20.0 * 15 / 31)
+
+
+def _fake_model_loader(
+    d: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, list[tuple[Path, Path]]]:
+    """A preprocessor main file next to the simulation, and a model loader
+    that records its calls and returns the simple grid with Kh 1 and 3."""
+    from pyiwfm.core.model import IWFMModel
+
+    pp = d / "Preprocessor" / "PreProcessor_MAIN.IN"
+    pp.parent.mkdir()
+    pp.write_text("C stub\n", encoding="utf-8")
+    calls: list[tuple[Path, Path]] = []
+
+    def fake_load(sim: Path, pp_file: Path) -> SimpleNamespace:
+        calls.append((Path(sim), Path(pp_file)))
+        kh = np.tile([1.0, 3.0], (9, 1))  # (n_nodes, n_layers)
+        return SimpleNamespace(
+            grid=make_simple_grid(),
+            stratigraphy=make_simple_stratigraphy(),
+            groundwater=SimpleNamespace(aquifer_params=SimpleNamespace(kh=kh)),
+        )
+
+    monkeypatch.setattr(IWFMModel, "from_simulation_with_preprocessor", fake_load)
+    return pp, calls
+
+
+def _ml_rows(path: Path) -> dict[str, float]:
+    return {
+        ln.split()[0]: float(ln.split()[3])
+        for ln in path.read_text(encoding="utf-8").splitlines()[1:]
+    }
+
+
+def test_multilayer_model_loaded_with_preprocessor_main_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a grid, stratigraphy and Kh, the model is loaded with the
+    preprocessor main file found next to the simulation (the simulation main
+    file only names the preprocessor binary)."""
+    d = _model(tmp_path, [("W1", 1, 100.0), ("W1", 2, 200.0), ("C_W2", 1, 50.0)])
+    pp, calls = _fake_model_loader(d, monkeypatch)
+    iwfm2obs_from_model(
+        simulation_main_file=d / "Sim.in",
+        obs_smp_paths={"gw": d / "obs.smp"},
+        output_paths={"gw": d / "out.smp"},
+        obs_well_spec_path=d / "wells.dat",
+        multilayer_output_path=d / "ml.out",
+        well_coord_factor=10.0,
+    )
+    assert calls == [(d / "Sim.in", pp)]
+    assert _ml_rows(d / "ml.out")["W1"] == pytest.approx(0.25 * 100.0 + 0.75 * 200.0)
+
+
+def test_cli_runs_an_iwfm2obs_input_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``pyiwfm iwfm2obs --config``: the input file's blocks, threshold,
+    well file and FACTXY are used; relative paths are taken from the current
+    directory, as IWFM2OBS takes them."""
+    import argparse
+
+    from pyiwfm.cli.iwfm2obs import run_iwfm2obs
+
+    d = _model(tmp_path, [("W1", 1, 100.0), ("W1", 2, 200.0), ("C_W2", 1, 50.0)])
+    _fake_model_loader(d, monkeypatch)
+    monkeypatch.chdir(d)
+    blank = "     / blank\n" * 6
+    (d / "iwfm2obs.in").write_text(
+        "C IWFM2OBS\n  Sim.in  / sim\n  2  / date\n"
+        "  AUTO\n  obs.smp\n  out.smp\n  30\n     / ins\n     / pcf\n"
+        + blank * 3
+        + "  N  / head differences\n  Y  / multi-layer\n  wells.dat\n  10.0  / FACTXY\n",
+        encoding="utf-8",
+    )
+    assert run_iwfm2obs(argparse.Namespace(config=str(d / "iwfm2obs.in"))) == 0
+    assert "gw: interpolated" in capsys.readouterr().out
+    assert (d / "out.smp").exists()
+    assert _ml_rows(d / "GW_MultiLayer.out")["W1"] == pytest.approx(0.25 * 100.0 + 0.75 * 200.0)
+
+    # No usable block; a missing input file
+    (d / "empty.in").write_text(
+        "C IWFM2OBS\n  Sim.in\n  2\n" + blank * 4 + "  N\n  N\n", encoding="utf-8"
+    )
+    assert run_iwfm2obs(argparse.Namespace(config=str(d / "empty.in"))) == 1
+    assert run_iwfm2obs(argparse.Namespace(config=str(d / "missing.in"))) == 1

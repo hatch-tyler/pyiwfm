@@ -100,6 +100,10 @@ CLI Commands
    pyiwfm iwfm2obs --model C2VSimFG.in --obs-gw gw_obs.smp --output-gw gw_out.smp \
        --results-extract-gw ResultsExtract_GW.in
 
+   # Run an IWFM2OBS input file (iwfm2obs_template.in format); relative
+   # paths are taken from the current directory, as IWFM2OBS takes them
+   pyiwfm iwfm2obs --config iwfm2obs.in
+
    # Compute typical hydrographs
    pyiwfm calctyphyd --water-levels wl.smp --weights weights.txt --output typhyd.smp
 
@@ -117,9 +121,13 @@ listed well are averaged over the layers it screens, weighted by
 transmissivity. The grid, stratigraphy and Kh come from the simulation,
 and every layer with a weight needs a hydrograph. The well file has one
 header line, then ``NAME X Y ELEMENT BOS TOS LAYER`` per well. X and Y
-are multiplied by ``--well-factxy``. LAYER is ``-1`` to use the screen or
+are multiplied by ``--well-factxy`` (or the input file's FACTXY; with the
+former layout, the node file's FACT). LAYER is ``-1`` to use the screen or
 ``k`` for layer ``k`` only. Subsidence hydrographs of one name are summed
-over the layers.
+over the layers. Simulated values are dated by their time stamp in the
+hydrograph file (``09/30/1974_24:00`` is 09/30/1974). On C2VSimFG, pyiwfm's
+multi-layer heads agree with the IWFM fork's IWFM2OBS at all 820,672
+observation times both write.
 
 See the :doc:`/tutorials/calibration` tutorial for a complete walkthrough.
 

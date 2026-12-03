@@ -250,87 +250,6 @@ def expand_obs_to_layers(
     return expanded
 
 
-def _compute_model_dates(
-    start_date_str: str,
-    time_unit: str,
-    n_timesteps: int,
-) -> np.ndarray:
-    """Compute model dates matching Fortran ``ComputeDate`` for all time units.
-
-    The Fortran IWFM2OBS ignores ``.out`` file date strings and computes
-    dates from the timestep index via ``ComputeDate``.  This function
-    replicates that logic so Python produces identical timestamps.
-
-    Parameters
-    ----------
-    start_date_str : str
-        Simulation start date as ``"MM/DD/YYYY"`` (the date portion of BDT,
-        before the ``_24:00`` suffix).
-    time_unit : str
-        IWFM time unit string (e.g. ``"1MON"``, ``"1DAY"``, ``"1WEEK"``,
-        ``"1YEAR"``).
-    n_timesteps : int
-        Number of data lines in the ``.out`` file (= number of timesteps
-        to compute dates for, starting at iTime=1).
-
-    Returns
-    -------
-    np.ndarray
-        Array of ``datetime64[s]`` dates, one per timestep.
-    """
-    import calendar
-
-    parts = start_date_str.split("/")
-    start_mon, start_day, start_yr = int(parts[0]), int(parts[1]), int(parts[2])
-    start_dt = datetime(start_yr, start_mon, start_day)
-
-    unit = time_unit.strip().upper()
-    dates = np.empty(n_timesteps, dtype="datetime64[s]")
-
-    for i_time in range(1, n_timesteps + 1):
-        if unit == "1MON":
-            # Fortran: iTotalMon = iYr*12 + iMon - 1 + iTime
-            total_mon = start_yr * 12 + start_mon - 1 + i_time
-            yr = total_mon // 12
-            mon = total_mon % 12 + 1
-            day = calendar.monthrange(yr, mon)[1]  # last day of month
-            dt = datetime(yr, mon, day)
-        elif unit == "1YEAR":
-            # Fortran: iYr = iStartYr + iTime, keep day/month
-            yr = start_yr + i_time
-            dt = datetime(yr, start_mon, start_day)
-        elif unit == "1WEEK":
-            # Fortran: AddDays(start, 7*iTime)
-            dt = start_dt + timedelta(days=7 * i_time)
-        else:
-            # 1DAY and sub-daily: AddDays(start, iTime)
-            dt = start_dt + timedelta(days=i_time)
-
-        dates[i_time - 1] = np.datetime64(dt, "s")
-
-    return dates
-
-
-def _replace_timestamps(
-    simulated: dict[str, SMPTimeSeries],
-    computed_dates: np.ndarray,
-) -> None:
-    """Replace parsed ``.out`` timestamps with ``ComputeDate``-equivalent dates.
-
-    Modifies *simulated* in place.
-
-    Parameters
-    ----------
-    simulated : dict[str, SMPTimeSeries]
-        Simulated time series dict from ``.out`` file.
-    computed_dates : np.ndarray
-        Dates from :func:`_compute_model_dates`.
-    """
-    for ts in simulated.values():
-        if len(ts.times) == len(computed_dates):
-            ts.times = computed_dates.copy()
-
-
 def deduplicate_smp(
     input_path: Path | str,
     output_path: Path | str,
@@ -836,7 +755,8 @@ class IWFM2OBSInputFile:
     multilayer_factxy : float
         FACTXY of the observation well coordinates (current layout: the
         line after the well file; the grid, stratigraphy and Kh come from
-        the simulation).
+        the simulation). Former layout: the FACT of its node file, since
+        the former IWFM2OBS used the node coordinates without it.
     multilayer_elements_file, multilayer_nodes_file : str
         Former layout only: IWFM element and node files.
     multilayer_stratigraphy_file : str
@@ -905,7 +825,7 @@ def _read_hyd_block(f: Any) -> IWFM2OBSHydBlock:
     )
 
 
-def read_iwfm2obs_config(path: str | Path) -> IWFM2OBSInputFile:
+def read_iwfm2obs_config(path: str | Path, base_dir: str | Path | None = None) -> IWFM2OBSInputFile:
     """Parse an IWFM2OBS input file (``iwfm2obs_template.in`` format).
 
     Reads the structured Fortran-compatible config with 4 hydrograph blocks
@@ -916,6 +836,11 @@ def read_iwfm2obs_config(path: str | Path) -> IWFM2OBSInputFile:
     ----------
     path : str or Path
         Path to the IWFM2OBS input file.
+    base_dir : str or Path, optional
+        Folder that relative paths in the file are taken from: the folder
+        IWFM2OBS is run in (default: the current directory). Used to read
+        the node file's FACT (former layout) and to recognize ResultsExtract
+        input files.
 
     Returns
     -------
@@ -968,12 +893,29 @@ def read_iwfm2obs_config(path: str | Path) -> IWFM2OBSInputFile:
                 result.multilayer_stratigraphy_file = _next_data_value_i2o(f)
                 result.multilayer_gw_main_file = _next_data_value_i2o(f)
 
-    base_dir = Path(path).parent
+    base_dir = Path.cwd() if base_dir is None else Path(base_dir)
+    if result.multilayer_nodes_file:
+        # The former IWFM2OBS used the node file's coordinates without its
+        # FACT, so the well X, Y are in those units: FACTXY = FACT
+        result.multilayer_factxy = _node_file_factor(base_dir / result.multilayer_nodes_file)
     for block in (result.gw, result.stream, result.tiledrain, result.subsidence):
         if block.model_smp and not block.is_auto:
             block.results_extract = is_results_extract_input(base_dir / block.model_smp)
 
     return result
+
+
+def _node_file_factor(path: Path) -> float:
+    """FACT of an IWFM node file (the data line after ND); 1.0 if unread."""
+    from pyiwfm.io.ascii.reader import next_data_value
+
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            next_data_value(f)  # ND
+            return float(next_data_value(f).split()[0])
+    except (OSError, ValueError, IndexError):
+        logger.warning("Cannot read FACT from node file %s; FACTXY = 1.0", path)
+        return 1.0
 
 
 def is_results_extract_input(path: str | Path) -> bool:
@@ -1339,16 +1281,14 @@ def iwfm2obs_from_model(
                     excluded=first.excluded,
                 )
 
-        # Replace parsed .out timestamps with ComputeDate-equivalent dates
-        # to match Fortran IWFM2OBS behavior (which ignores .out date strings)
-        if simulated and discovery.start_date_str and discovery.time_unit:
-            first_ts = next(iter(simulated.values()))
-            computed = _compute_model_dates(
-                discovery.start_date_str,
-                discovery.time_unit,
-                len(first_ts.times),
-            )
-            _replace_timestamps(simulated, computed)
+        # Model values are dated by the date of their time stamp
+        # (09/30/1974_24:00 -> 09/30/1974), as IWFM2OBS does. The first row
+        # of a GW hydrograph file is the initial state, so dates are not
+        # counted from the start date.
+        model_dates = reader.dates
+        for ts in simulated.values():
+            if len(ts.times) == len(model_dates):
+                ts.times = model_dates.copy()
 
         # Read observations
         obs_reader = SMPReader(obs_path)

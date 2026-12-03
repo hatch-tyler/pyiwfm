@@ -33,6 +33,20 @@ Added
     preprocessor main file found next to the simulation folder; checked
     on C2VSimFG with its 15,927-well file). CLI: ``--well-factxy``,
     ``--results-extract-gw``.
+  - ``pyiwfm iwfm2obs --config iwfm2obs.in`` runs an IWFM2OBS input file:
+    each hydrograph block with its threshold (``AUTO``, a ResultsExtract
+    input or a model SMP file), and the multi-layer target with the
+    file's well file and FACTXY. Relative paths are taken from the current
+    directory, as IWFM2OBS takes them (``read_iwfm2obs_config(base_dir=)``).
+    Head differences and PEST instruction / PCF files are not produced.
+  - With the former multi-layer layout, FACTXY is the FACT of its node
+    file: the former IWFM2OBS used the node coordinates without FACT, so
+    the well X, Y are in those units.
+  - Checked against the fork's IWFM2OBS on C2VSimFG (12,208 wells,
+    577 monthly steps): all 820,672 values both write agree to the
+    output's two decimals. pyiwfm also writes 1,000 observations whose
+    time and value run together in the SMP file (``00:00:0084.478``),
+    which pyiwfm reads by column and the fork skips.
 - **Interbed Kv time unit (TUNITKV)** for subsidence v5.0, read and
   written as the IWFM fork does from commit 918a192: an optional line
   after the conversion factors. ``SubsidenceConfig.kv_time_unit``,
@@ -220,6 +234,15 @@ Added
 Fixed
 ~~~~~
 
+- **IWFM2OBS model values were dated one time step late.**
+  ``iwfm2obs_from_model`` dated row ``i`` of a hydrograph file as the
+  start date plus ``i`` steps (from an early version of the fork's
+  IWFM2OBS), but the first row of a GW hydrograph file is the initial
+  state at the start date. Each simulated value was compared with
+  observations one step (C2VSimFG: one month) later. Rows are now dated
+  by their time stamp (``09/30/1974_24:00`` is 09/30/1974), as the fork's
+  IWFM2OBS has done since April 2026; ``IWFMHydrographReader.dates``.
+  ``_compute_model_dates`` and ``_replace_timestamps`` are removed.
 - **IWFM2OBS multi-layer target** (the same bugs were fixed in the fork's
   Fortran IWFM2OBS):
 
