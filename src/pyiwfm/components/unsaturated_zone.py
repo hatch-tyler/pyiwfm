@@ -99,6 +99,11 @@ class AppUnsatZone(BaseComponent):
     hyd_cond_factor: float = 1.0
     time_unit: str = ""
     n_parametric_grids: int = 0
+    # NGROUP > 0: the parametric grid lines of the source file
+    parametric_grid_lines: list[str] = field(default_factory=list, repr=False)
+    # Initial moisture as read (element ID -> per layer; 0 = every element):
+    # used when there are no per-element data (parametric grids)
+    initial_soil_moisture: dict[int, NDArray[np.float64]] = field(default_factory=dict, repr=False)
 
     # Output files
     budget_file: str = ""
@@ -163,6 +168,8 @@ class AppUnsatZone(BaseComponent):
             hyd_cond_factor=config.hyd_cond_factor,
             time_unit=config.time_unit,
             n_parametric_grids=config.n_parametric_grids,
+            parametric_grid_lines=list(config.parametric_grid_lines),
+            initial_soil_moisture=dict(config.initial_soil_moisture),
             budget_file=str(config.budget_file) if config.budget_file else "",
             zbudget_file=str(config.zbudget_file) if config.zbudget_file else "",
             final_results_file=(

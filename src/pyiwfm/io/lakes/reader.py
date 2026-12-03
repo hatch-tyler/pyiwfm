@@ -686,6 +686,10 @@ class LakeMainFileConfig:
     outflow_time_unit: str = ""
     outflow_ratings: list[LakeOutflowRating] = field(default_factory=list)
 
+    # Initial conditions: lake ID -> initial elevation (times its FACT)
+    initial_elev_factor: float = 1.0
+    initial_elevations: dict[int, float] = field(default_factory=dict)
+
 
 class LakeMainFileReader:
     """
@@ -767,14 +771,17 @@ class LakeMainFileReader:
 
                 parts = data.split()
                 if len(parts) < 6:
-                    # Not a lake param line - might be v5.0 elevation factor
-                    # or initial conditions section
-                    if is_v50 and len(parts) == 1:
+                    # Not a lake param line: the v5.0 elevation factor, or
+                    # (v4.0) the initial conditions' factor
+                    if len(parts) == 1:
                         try:
-                            config.elev_factor = float(parts[0])
-                            break
+                            value = float(parts[0])
                         except ValueError:
                             break
+                        if is_v50:
+                            config.elev_factor = value
+                        else:
+                            self._read_initial_conditions(f, config, value)
                     break
 
                 try:
@@ -807,7 +814,30 @@ class LakeMainFileReader:
                     if rating:
                         config.outflow_ratings.append(rating)
 
+                # Initial conditions after the rating tables
+                fact = _next_data_or_empty(f)
+                if fact:
+                    try:
+                        self._read_initial_conditions(f, config, float(fact.split()[0]))
+                    except ValueError:
+                        pass
+
         return config
+
+    def _read_initial_conditions(
+        self, f: TextIO, config: LakeMainFileConfig, factor: float
+    ) -> None:
+        """Initial conditions: ``ID ELEV`` per lake (after FACT)."""
+        config.initial_elev_factor = factor
+        for _ in range(len(config.lake_params)):
+            line = _next_data_or_empty(f)
+            parts = line.split() if line else []
+            if len(parts) < 2:
+                break
+            try:
+                config.initial_elevations[int(float(parts[0]))] = float(parts[1]) * factor
+            except ValueError:
+                break
 
     def _read_outflow_rating(
         self,

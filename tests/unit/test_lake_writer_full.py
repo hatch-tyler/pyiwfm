@@ -481,7 +481,7 @@ class TestLakeWriterEdgeCases:
 
         # Check for initial elevations section
         assert "Initial Lake Elevations" in content
-        assert "300.0" in content  # mock_lake initial_elevation
+        assert ["1", "300"] in [ln.split() for ln in content.splitlines()]  # initial elevation
 
     def test_lakes_attribute_not_exists(self, lake_config):
         """Test handling when lakes.lakes doesn't exist."""

@@ -206,15 +206,20 @@ class StreamRating:
     Attributes:
         stages: Array of stage (water level) values
         flows: Array of corresponding flow values
+        wetted_perimeters: Wetted perimeter at each stage (stream v4.1 and
+            v4.21 rating tables), or None
     """
 
     stages: NDArray[np.float64]
     flows: NDArray[np.float64]
+    wetted_perimeters: NDArray[np.float64] | None = None
 
     def __post_init__(self) -> None:
         """Validate rating curve data."""
         if len(self.stages) != len(self.flows):
             raise ValueError("stages and flows arrays must have same length")
+        if self.wetted_perimeters is not None and len(self.wetted_perimeters) != len(self.stages):
+            raise ValueError("wetted_perimeters must have one value per stage")
         if len(self.stages) < 2:
             raise ValueError("Rating curve must have at least 2 points")
 

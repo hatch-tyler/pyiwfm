@@ -160,6 +160,33 @@ def read_preprocessor_main(filepath: Path | str) -> PreProcessorConfig:
     return config
 
 
+def read_preprocessor_settings(filepath: Path | str) -> dict[str, Any]:
+    """The settings of an IWFM PreProcessor main file by position: the
+    three title lines, then (after the six file names) KOUT, KDEB, FACTLTOU,
+    UNITLTOU, FACTAROU and UNITAROU. Missing entries are left out."""
+    lines: list[str] = []
+    with open(filepath, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            # blank lines are data (an empty title); only comments are skipped
+            if line.strip() and _is_comment_line(line):
+                continue
+            lines.append(line.rstrip("\r\n"))
+    out: dict[str, Any] = {"titles": [ln.strip() for ln in lines[:3]]}
+    values = [_strip_comment(ln)[0].strip() for ln in lines[9:15]]
+    keys = ("kout", "kdeb", "length_factor", "length_unit", "area_factor", "area_unit")
+    for key, value in zip(keys, values, strict=False):
+        try:
+            if key in ("kout", "kdeb"):
+                out[key] = int(value)
+            elif key.endswith("factor"):
+                out[key] = float(value)
+            else:
+                out[key] = value
+        except ValueError:
+            pass
+    return out
+
+
 def read_subregions_file(filepath: Path | str) -> dict[int, Subregion]:
     """
     Read subregion definitions from a subregions file.

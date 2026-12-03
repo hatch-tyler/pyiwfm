@@ -63,5 +63,5 @@ C-------------------------------------------------------------------------------
 C    ILAKE     HLAKE
 C-------------------------------------------------------------------------------
 {% for lake in lake_data %}
-       {{ lake.id }}       {{ lake.initial_elevation | fortran_float(8, 1) }}
+       {{ lake.id }}       {{ "%14.8g" | format(lake.initial_elevation) }}
 {% endfor %}

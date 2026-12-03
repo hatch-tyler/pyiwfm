@@ -48,6 +48,8 @@ C   VALUE                       DESCRIPTION
 C----------------------------------------------------------------------------------------
      {{ coord_factor }}  {{ thickness_factor }}  {{ hyd_cond_factor }}    / FX  FThickness  FHydCond
      {{ time_unit | pad_right(22) }}/ TUNITK
+{% if n_parametric_grids > 0 %}
+{{ parametric_grid_text }}{% endif %}
 {% if n_parametric_grids == 0 %}
 C----------------------------------------------------------------------------------------
 C   ELEMID  [ThickMax  Porosity  Lambda  HydCond  KMethod] x NLayers

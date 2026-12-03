@@ -938,9 +938,15 @@ def load_from_simulation_with_preprocessor(
                                             from pyiwfm.components.stream import StreamRating
 
                                             stages, flows = rs.node_rating_tables[sn_id]
+                                            wets = rs.node_rating_wetted.get(sn_id)
                                             sn.rating = StreamRating(
                                                 stages=np.array(stages, dtype=np.float64),
                                                 flows=np.array(flows, dtype=np.float64),
+                                                wetted_perimeters=(
+                                                    np.array(wets, dtype=np.float64)
+                                                    if wets
+                                                    else None
+                                                ),
                                             )
                             # Only add reaches if none were populated before
                             if add_reaches:
@@ -984,14 +990,17 @@ def load_from_simulation_with_preprocessor(
                 _record_component_failure(model, "streams", stream_file, e, strict=strict)
 
     # Load lakes component using hierarchical reader
-    if sim_config.lakes_file and model.lakes is None:
+    # The lake main file is read even when the preprocessor already created
+    # the lakes (geometry): its bed parameters, time-series columns and
+    # maximum-elevation file are only in this file
+    if sim_config.lakes_file:
         lake_file = _resolve_path(base_dir, str(sim_config.lakes_file))
         model.source_files["lake_main"] = lake_file
         if lake_file.exists():
             try:
                 from pyiwfm.components.lake import AppLake, LakeElement
 
-                lakes = AppLake()
+                lakes = model.lakes if model.lakes is not None else AppLake()
 
                 # Try hierarchical reader first (for component main files)
                 try:
@@ -1011,6 +1020,15 @@ def load_from_simulation_with_preprocessor(
                     from pyiwfm.components.lake import Lake
 
                     for lp in lake_config.lake_params:
+                        existing = lakes.lakes.get(lp.lake_id)
+                        if existing is not None:  # from the preprocessor
+                            existing.name = lp.name or existing.name
+                            existing.bed_conductivity = lp.conductance_coeff
+                            existing.bed_thickness = lp.depth_denom
+                            existing.max_elev_column = lp.max_elev_col
+                            existing.et_column = lp.et_col
+                            existing.precip_column = lp.precip_col
+                            continue
                         lake = Lake(
                             id=lp.lake_id,
                             name=lp.name,
@@ -1023,6 +1041,10 @@ def load_from_simulation_with_preprocessor(
                         lakes.add_lake(lake)
                         for elem_id in lake.elements:
                             lakes.add_lake_element(LakeElement(element_id=elem_id, lake_id=lake.id))
+
+                    for lake_id, elev in lake_config.initial_elevations.items():
+                        if lake_id in lakes.lakes:
+                            lakes.lakes[lake_id].initial_elevation = elev
 
                     # Store conductance parameters
                     model.metadata["lake_conductance_factor"] = lake_config.conductance_factor
@@ -1102,6 +1124,12 @@ def load_from_simulation_with_preprocessor(
                         model.source_files["rootzone_surface_flow_dest"] = (
                             rz_config.surface_flow_dest_file
                         )
+                    if rz_config.generic_moisture_file:
+                        model.source_files["rootzone_generic_moisture_ts"] = (
+                            rz_config.generic_moisture_file
+                        )
+                    if rz_config.lu_area_scale_file:
+                        model.metadata["rootzone_area_scale_output"] = True
 
                     # Store sub-file paths as metadata
                     if rz_config.nonponded_crop_file:

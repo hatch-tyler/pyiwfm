@@ -328,9 +328,12 @@ class StreamMainFileReader:
                     self._pushback_line = nxt
             elif nxt:
                 self._pushback_line = nxt
-        is_v42 = (4, 2) <= version < (5, 0)
+        is_v421 = version == (4, 21)
+        is_v42 = (4, 2) <= version < (5, 0) and not is_v421
         is_v40 = version < (4, 1)
-        if is_v42:
+        if is_v421:
+            min_cols = 4  # IR, IGW, CSTRM, DSTRM
+        elif is_v42:
             min_cols = 5  # IR, WETPR, IRGW, CSTRM, DSTRM
         elif is_v40:
             min_cols = 4  # IR, CSTRM, DSTRM, WETPR
@@ -347,7 +350,7 @@ class StreamMainFileReader:
             parts = line_val.split()
 
             # Auto-detect on first row: if 5 columns, treat as v4.2
-            if detected_ncols is None and len(parts) >= 5:
+            if detected_ncols is None and len(parts) >= 5 and not is_v421:
                 detected_ncols = len(parts)
                 if not is_v42:
                     is_v42 = True
@@ -362,7 +365,12 @@ class StreamMainFileReader:
                 break
             try:
                 row = StreamBedParamRow(node_id=int(parts[0]))
-                if is_v42:
+                if is_v421:
+                    # v4.21: IR, IGW, CSTRM, DSTRM (first GW node of the node)
+                    row.gw_node = int(float(parts[1]))
+                    row.conductivity = float(parts[2])
+                    row.bed_thickness = float(parts[3])
+                elif is_v42:
                     # v4.2: IR, WETPR, IRGW, CSTRM, DSTRM
                     row.wetted_perimeter = float(parts[1])
                     row.gw_node = int(float(parts[2]))

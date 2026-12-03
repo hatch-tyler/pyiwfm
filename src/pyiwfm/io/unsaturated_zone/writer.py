@@ -203,6 +203,19 @@ class UnsatZoneComponentWriter(TemplateWriter):
                     uniform_moisture = first
                     initial_conditions = []
 
+        # Parametric grids: no per-element data; write the initial moisture
+        # as read (element 0 = every element)
+        if uz is not None and uz.n_elements == 0:
+            raw_ic = getattr(uz, "initial_soil_moisture", None) or {}
+            if isinstance(raw_ic, dict) and raw_ic:
+                if set(raw_ic) == {0}:
+                    uniform_moisture = [float(v) for v in raw_ic[0]]
+                else:
+                    initial_conditions = [
+                        {"element_id": eid, "moisture": [float(v) for v in raw_ic[eid]]}
+                        for eid in sorted(raw_ic)
+                    ]
+
         # Convert absolute output file paths to relative from sim working dir.
         # The reader resolves paths to absolute using the ORIGINAL model's
         # simulation dir.  We compute relative paths from that original dir
@@ -251,6 +264,9 @@ class UnsatZoneComponentWriter(TemplateWriter):
             "zbudget_file": zbudget_file,
             "final_results_file": final_results_file,
             "n_parametric_grids": uz.n_parametric_grids if uz else 0,
+            "parametric_grid_text": "".join(getattr(uz, "parametric_grid_lines", None) or [])
+            if uz
+            else "",
             "coord_factor": uz.coord_factor if uz else 1.0,
             "thickness_factor": uz.thickness_factor if uz else 1.0,
             "hyd_cond_factor": uz.hyd_cond_factor if uz else 1.0,

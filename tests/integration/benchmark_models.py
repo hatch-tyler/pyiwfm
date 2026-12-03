@@ -2445,3 +2445,84 @@ def build_general_head_model(case: GeneralHeadCase) -> IWFMModel:
         groundwater=gw,
         metadata=_metadata(case.start, case.days, "DAY"),
     )
+
+
+def build_small_watershed_model(case: NativeRootZoneCase, cn: float = 70.0) -> IWFMModel:
+    """The native root zone model with a short stream along y = 0 and one
+    small watershed (1e7 sq ft, curve number *cn*, the root zone soil and
+    initial moisture of element 1) draining to stream node 1. Write with
+    ``stream_version="4.0"``."""
+    from pyiwfm.components.small_watershed import (
+        AppSmallWatershed,
+        WatershedGWNode,
+        WatershedUnit,
+    )
+    from pyiwfm.components.stream import AppStream, StreamRating, StrmNode, StrmReach
+
+    model = build_native_rootzone_model(case)
+    streams = AppStream(conductivity_time_unit="1DAY")
+    rating = StreamRating(stages=np.array([0.0, 10.0, 20.0]), flows=np.array([0.0, 1e6, 2e6]))
+    for sid, g in ((1, 1), (2, 2)):
+        nd = model.mesh.nodes[g]
+        streams.add_node(
+            StrmNode(
+                id=sid,
+                x=nd.x,
+                y=nd.y,
+                reach_id=1,
+                gw_node=g,
+                bottom_elev=990.0,
+                wetted_perimeter=10.0,
+                conductivity=1.0e-10,  # cut off from the aquifer
+                bed_thickness=1.0,
+                rating=rating,
+            )
+        )
+    streams.add_reach(
+        StrmReach(
+            id=1,
+            upstream_node=1,
+            downstream_node=2,
+            name="Stream",
+            nodes=[1, 2],
+            outflow_destination=("boundary", 0),
+        )
+    )
+    model.streams = streams
+    model.metadata["stream_rating_factors"] = [1.0, 1.0, "1DAY"]
+    sw = AppSmallWatershed(
+        area_factor=1.0,
+        flow_factor=1.0,
+        flow_time_unit="1DAY",
+        rz_length_factor=1.0,
+        rz_cn_factor=case.inch_to_ft,
+        rz_k_factor=1.0,
+        rz_k_time_unit="1DAY",
+        aq_gw_factor=1.0,
+        aq_time_factor=1.0,
+        aq_time_unit="1DAY",
+    )
+    sw.watersheds[1] = WatershedUnit(
+        id=1,
+        area=1.0e7,
+        dest_stream_node=1,
+        gw_nodes=[WatershedGWNode(gw_node_id=5, max_perc_rate=1.0e-12)],
+        precip_col=1,
+        precip_factor=1.0,
+        et_col=1,
+        wilting_point=case.wilting_point,
+        field_capacity=case.field_capacity,
+        total_porosity=case.porosity,
+        lambda_param=case.pore_size_index,
+        root_depth=case.root_depth,
+        hydraulic_cond=1.0e-9,
+        kunsat_method=1,
+        curve_number=cn,
+        gw_threshold=10.0,
+        max_gw_storage=20.0,
+        surface_flow_coeff=0.3,
+        baseflow_coeff=0.05,
+        initial_soil_moisture=case.initial_moisture[0],
+    )
+    model.small_watersheds = sw
+    return model

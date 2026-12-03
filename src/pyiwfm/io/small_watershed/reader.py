@@ -368,7 +368,7 @@ class SmallWatershedMainReader(ReaderMixin):
                 idx += 1
                 params.kunsat_method = int(parts[idx])
                 idx += 1
-                params.curve_number = float(parts[idx]) * config.rz_cn_factor
+                params.curve_number = float(parts[idx])  # FACTCN applies to SMAX, not CN
             except (IndexError, ValueError):
                 pass
 

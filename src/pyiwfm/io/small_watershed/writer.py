@@ -164,7 +164,6 @@ class SmallWatershedComponentWriter(TemplateWriter):
             # The reader applies factors on read, so we reverse them for write
             rz_length = sw.rz_length_factor if sw and sw.rz_length_factor else 1.0
             rz_k = sw.rz_k_factor if sw and sw.rz_k_factor else 1.0
-            rz_cn = sw.rz_cn_factor if sw and sw.rz_cn_factor else 1.0
             aq_gw = sw.aq_gw_factor if sw and sw.aq_gw_factor else 1.0
             aq_time = sw.aq_time_factor if sw and sw.aq_time_factor else 1.0
 
@@ -201,7 +200,8 @@ class SmallWatershedComponentWriter(TemplateWriter):
                 # Reverse the conversion factors for writing
                 "root_depth_raw": (ws.root_depth / rz_length if rz_length else ws.root_depth),
                 "hydraulic_cond_raw": (ws.hydraulic_cond / rz_k if rz_k else ws.hydraulic_cond),
-                "curve_number_raw": (ws.curve_number / rz_cn if rz_cn else ws.curve_number),
+                # FACTCN scales the retention IWFM derives (SMAX), not the CN
+                "curve_number_raw": ws.curve_number,
                 "gw_threshold_raw": (ws.gw_threshold / aq_gw if aq_gw else ws.gw_threshold),
                 "max_gw_storage_raw": (ws.max_gw_storage / aq_gw if aq_gw else ws.max_gw_storage),
                 "surface_flow_coeff_raw": (

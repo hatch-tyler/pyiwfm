@@ -128,6 +128,7 @@ from tests.integration.benchmark_models import (
     build_radial_travel_model,
     build_recharge_mound_model,
     build_recovery_model,
+    build_small_watershed_model,
     build_stream_depletion_model,
     build_stream_stage_model,
     build_terzaghi_model,
@@ -713,6 +714,28 @@ def test_stream_stage_step_loss(stream_stage_run) -> None:  # noqa: ANN001
     # The water the stream loses is stored in the aquifer
     stored = (df["END_STORAGE"] - df["BEGIN_STORAGE"]).sum()
     assert stored == pytest.approx(gain.sum(), rel=1e-4)
+
+
+@pytest.mark.parametrize("version", ["4.1", "4.2", "4.21"])
+def test_stream_versions_give_the_same_exchange(
+    stream_stage_run, tmp_path, benchmark_executables, version
+) -> None:  # noqa: ANN001
+    """The stream stage problem written as stream v4.1, v4.2 and v4.21
+    (each version's bed parameter rows and preprocessor rating tables, with
+    the v4.1/v4.21 wetted perimeter column) exchanges exactly what v4.0
+    does: the wetted perimeter is the same constant."""
+    case, _model, model_dir = stream_stage_run
+    model = build_stream_stage_model(case)
+    other = tmp_path / f"StreamV{version.replace('.', '')}"
+    result = write_model(model, other, stream_version=version)
+    assert not result.errors, result.errors
+    header = (other / "Preprocessor" / "StreamConfig.dat").read_text(encoding="utf-8")
+    assert header.startswith(f"#{version}")
+    set_benchmark_gw_outputs(other)
+    run_model(other, benchmark_executables)
+    ref = _gw_budget(model_dir)["GAIN_FROM_STRM"].to_numpy()
+    got = _gw_budget(other)["GAIN_FROM_STRM"].to_numpy()
+    np.testing.assert_allclose(got, ref, rtol=1e-8, atol=1e-9 * np.abs(ref).max())
 
 
 # Radial travel time to a well (Bear & Jacob 1965). IWFM's particles travel
@@ -1454,6 +1477,28 @@ def test_fao56_error_falls_with_the_time_step(fao56_run) -> None:  # noqa: ANN00
     step, _case, error = fao56_run
     if step == "DAY":
         assert 0.05 < error.max() < 0.15
+
+
+def test_small_watershed_runoff(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """A small watershed built in Python (pyiwfm's watershed file, read by
+    IWFM): the SCS runoff of a 3 in storm on its dry soil reaches the
+    stream the same day."""
+    case = NativeRootZoneCase(precip=(0.0, 0.25, 0.0), days=3, water_table=900.0)
+    model = build_small_watershed_model(case, cn=70.0)
+    model_dir = tmp_path / "SmallWatershed"
+    result = write_model(model, model_dir, stream_version="4.0")
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    sw = BudgetReader(model_dir / "Results" / "SWShedBud.hdf").get_dataframe(0)
+    area = model.small_watersheds.watersheds[1].area
+    smax = (1000.0 / 70.0 - 10.0) * case.inch_to_ft
+    exact = scs_runoff(0.25, smax, 0.2, case.initial_moisture[0], case.field_capacity)
+    assert sw["RUNOFF"].iloc[1] / area == pytest.approx(exact, rel=1e-9)
+    assert sw["NET_STRM_INFLOW"].iloc[1] / area == pytest.approx(exact, rel=1e-9)
+    strm = BudgetReader(model_dir / "Results" / "StrmBud.hdf")
+    trib = strm.get_dataframe(strm.locations[0])["TRIB_INFLOW"].to_numpy()
+    assert trib[1] == pytest.approx(exact * area, rel=1e-9)
 
 
 UZ_Q1, UZ_Q2, UZ_DAYS = 0.005, 0.01, 3000

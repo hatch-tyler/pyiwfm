@@ -544,12 +544,19 @@ C-------------------------------------------------------------------------------
         # v4.0: IR  CSTRM  DSTRM  WETPR (4 columns)
         # v4.2: IR  WETPR  IRGW  CSTRM  DSTRM (5 columns)
         # v5.0+: IR  CSTRM  DSTRM (3 columns, no WETPR/IRGW)
+        # Rows per version (IWFM's stream-GW connectors):
+        #   v4.0  IR CSTRM DSTRM WETPR      v4.1, v5.0  IR CSTRM DSTRM
+        #   v4.2  IR WETPR IRGW CSTRM DSTRM v4.21       IR IGW CSTRM DSTRM
         is_v50_plus = version >= (5, 0)
         is_v40 = version < (4, 1)
-        if is_v50_plus:
+        is_v41 = (4, 1) <= version < (4, 2)
+        is_v421 = version == (4, 21)
+        if is_v50_plus or is_v41:
             col_header = "C      IR    CSTRM   DSTRM"
         elif is_v40:
             col_header = "C      IR   CSTRM   DSTRM   WETPR"
+        elif is_v421:
+            col_header = "C      IR     IGW   CSTRM   DSTRM"
         else:
             col_header = "C      IR      WETPR     IRGW   CSTRM   DSTRM"
 
@@ -607,8 +614,10 @@ C------------------------------------------------------------------------------
 
             # Full precision: a 0.5 ft bed was written as "0" (".0f") and a
             # conductivity of 2e-4 as "0.000" (".3f")
-            if is_v50_plus:
+            if is_v50_plus or is_v41:
                 content += f"{node_id:<8} {cstrm:>14.8g} {dstrm:>14.8g}\n"
+            elif is_v421:
+                content += f"{node_id:<8} {gw_node:>8d} {cstrm:>14.8g} {dstrm:>14.8g}\n"
             elif is_v40:
                 content += f"{node_id:<8} {cstrm:>14.8g} {dstrm:>14.8g} {wetpr:>14.8g}\n"
             else:

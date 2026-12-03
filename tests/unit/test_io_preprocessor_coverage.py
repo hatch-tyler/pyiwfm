@@ -291,7 +291,7 @@ class TestPreProcessorWriterClass:
 
         content = filepath.read_text()
         # IWFM StreamsSpec layout (what PreProcessor reads)
-        assert content.startswith("#4.0")
+        assert content.startswith("#4.2")  # the version
         assert "STREAM CONFIGURATION FILE" in content
         assert "/ NRH" in content
         assert "/ NRTB" in content

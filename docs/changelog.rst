@@ -364,6 +364,44 @@ Fixed
   hourly steps): IWFM applies the first record at start-up and then
   converts all specified flows to the time step. Official 2026.0.1848 and
   the fork.
+- **A model read from IWFM files and written back with every component
+  regenerated now runs and reproduces its results.** The sample model,
+  rewritten by pyiwfm from the loaded data (nothing copied but time
+  series), gives every budget of the original run within 2e-6 (new test
+  ``test_regenerated_sample_matches``). Fixed on the way:
+
+  - Lakes: the lake main file was not read when the preprocessor already
+    defined the lakes, so its bed parameters, columns, maximum-elevation
+    file and initial elevations were lost (the regenerated model named a
+    maximum-elevation file that was never written). Lake initial
+    conditions are now read (they were never parsed) and written at full
+    precision (1 decimal before).
+  - Root zone: the main file named the source model's sub-file paths, not
+    the sub-files pyiwfm wrote; the generic moisture and ag water demand
+    files and the area scaling output were written blank (the ag demand
+    file was copied over the surface flow destinations file). Each is now
+    copied and named.
+- **Small watersheds**: a watershed built in Python is named in the
+  Simulation main file. Curve numbers were multiplied by FACTCN on reading
+  and divided on writing (FACTCN scales IWFM's retention, not the curve
+  number), so loaded watersheds reported CN/12 and Python-built ones were
+  written with CN x 12 (negative retention, negative runoff); all values
+  keep their precision (4 decimals before). New benchmark: SCS runoff of a
+  watershed reaching the stream.
+- **Stream v4.1, v4.2 and v4.21**: the preprocessor stream file always
+  said ``#4.0`` (IWFM picks the stream class from it); v4.1 bed parameter
+  rows were written in the v4.2 layout (IWFM read them shifted) and v4.21
+  rows (``IR IGW CSTRM DSTRM``) in the v4.2 layout; the wetted perimeter
+  column of v4.1/v4.21 rating tables was dropped
+  (``StreamRating.wetted_perimeters``). All four versions now give the v4.0
+  results (new benchmark).
+- **Unsaturated zone parametric grids** (NGROUP > 0) are kept and written
+  back (the grid data and initial conditions were lost). Official IWFM
+  2026.0.1848 cannot run parametric unsaturated zone input (3 conversion
+  factors passed where 6 are needed; fixed in the fork, c59fd94).
+- **PreProcessor main file**: titles, KOUT, KDEB and the output units are
+  read and written back (``read_preprocessor_settings``); they were
+  hard-coded.
 - **Models with wells could not be run.** The model writer wrote the well
   file in a layout IWFM does not read (one factor instead of FACTXY, FACTR
   and FACTLT; ``ID ELEM X Y RBOT RTOP ICOL NAME`` rows) and without the

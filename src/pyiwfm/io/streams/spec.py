@@ -57,6 +57,8 @@ class StreamReachSpec:
     node_to_gw_node: dict[int, int] = field(default_factory=dict)
     node_rating_tables: dict[int, tuple[list[float], list[float]]] = field(default_factory=dict)
     node_bottom_elevations: dict[int, float] = field(default_factory=dict)
+    # v4.1/v4.21 rating tables: stream_node_id -> wetted perimeter per point
+    node_rating_wetted: dict[int, list[float]] = field(default_factory=dict)
 
 
 class StreamSpecReader:
@@ -267,6 +269,8 @@ class StreamSpecReader:
                 bottom_elev = float(parts[1])
                 stages: list[float] = [float(parts[2])]
                 flows: list[float] = [float(parts[3])]
+                # v4.1/v4.21: a wetted perimeter column follows the flow
+                wetted: list[float] | None = [float(parts[4])] if len(parts) >= 5 else None
             except (ValueError, IndexError):
                 break
 
@@ -281,6 +285,11 @@ class StreamSpecReader:
                     try:
                         stages.append(float(rt_parts[0]))
                         flows.append(float(rt_parts[1]))
+                        if wetted is not None:
+                            if len(rt_parts) >= 3:
+                                wetted.append(float(rt_parts[2]))
+                            else:
+                                wetted = None
                     except ValueError:
                         pass
 
@@ -288,6 +297,8 @@ class StreamSpecReader:
             if node_id in node_to_reach:
                 rs = node_to_reach[node_id]
                 rs.node_rating_tables[node_id] = (stages, flows)
+                if wetted is not None and len(wetted) == len(stages):
+                    rs.node_rating_wetted[node_id] = wetted
                 rs.node_bottom_elevations[node_id] = bottom_elev
 
     def _read_partial_interaction(self, f: TextIO) -> None:

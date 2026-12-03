@@ -93,6 +93,11 @@ class RootZoneWriterConfig(BaseComponentWriterConfig):
 
     # End-of-simulation moisture output
     final_moisture_file: str = ""
+    # Optional inputs and output named in the main file (relative to the
+    # Simulation folder): MSRCFL, AGWDFL, ARSCLFL
+    generic_moisture_file: str = ""
+    ag_water_demand_file: str = ""
+    area_scale_file: str = ""
 
     @property
     def rootzone_dir(self) -> Path:
@@ -360,50 +365,44 @@ class RootZoneComponentWriter(TemplateWriter):
         ponded_file = ""
         urban_file = ""
         native_riparian_file = ""
+        from pyiwfm.io.ascii.writer import to_iwfm_path
+
+        written = getattr(self, "_written", {})
+
+        def _written_rel(key: str) -> str:
+            path = written.get(key)
+            if path is None:
+                return ""
+            return to_iwfm_path(os.path.relpath(str(path), str(self.config.output_dir)))
+
+        # A sub-file written for this model is named as written; otherwise
+        # (not regenerated) the source model's name is kept
         source_rz_main = self.model.source_files.get("rootzone_main")
-        if source_rz_main is not None:
-            source_sim_dir = Path(source_rz_main).parent.parent
-            for key, var_name in [
-                ("rootzone_nonponded", "nonponded"),
-                ("rootzone_ponded", "ponded"),
-                ("rootzone_urban", "urban"),
-                ("rootzone_native", "native_riparian"),
-            ]:
-                src_path = self.model.source_files.get(key)
-                if src_path is not None:
-                    try:
-                        rel = os.path.relpath(str(src_path), str(source_sim_dir))
-                        rel = rel.replace("/", "\\")  # IWFM ends a value at '/'
-                        if var_name == "nonponded":
-                            nonponded_file = rel
-                        elif var_name == "ponded":
-                            ponded_file = rel
-                        elif var_name == "urban":
-                            urban_file = rel
-                        elif var_name == "native_riparian":
-                            native_riparian_file = rel
-                    except ValueError:
-                        pass
-        else:
-            # Built in Python: name the sub-files written for the model
-            from pyiwfm.io.ascii.writer import to_iwfm_path
-
-            written = getattr(self, "_written", {})
-
-            def _rel(key: str) -> str:
-                path = written.get(key)
-                if path is None:
-                    return ""
-                return to_iwfm_path(os.path.relpath(str(path), str(self.config.output_dir)))
-
-            nonponded_file = _rel("nonponded")
-            ponded_file = _rel("ponded")
-            urban_file = _rel("urban")
-            native_riparian_file = _rel("native_riparian")
-            # Return flow, reuse and irrigation period data serve ag and
-            # urban land only: IWFM takes a blank name without them
-            if not (nonponded_file or ponded_file or urban_file):
-                rf_file = ru_file = ip_file = ""
+        names: dict[str, str] = {}
+        for key, var_name in [
+            ("rootzone_nonponded", "nonponded"),
+            ("rootzone_ponded", "ponded"),
+            ("rootzone_urban", "urban"),
+            ("rootzone_native", "native_riparian"),
+        ]:
+            names[var_name] = _written_rel(var_name)
+            src_path = self.model.source_files.get(key)
+            if not names[var_name] and src_path is not None and source_rz_main is not None:
+                source_sim_dir = Path(source_rz_main).parent.parent
+                try:
+                    names[var_name] = to_iwfm_path(
+                        os.path.relpath(str(src_path), str(source_sim_dir))
+                    )
+                except ValueError:
+                    pass
+        nonponded_file = names["nonponded"]
+        ponded_file = names["ponded"]
+        urban_file = names["urban"]
+        native_riparian_file = names["native_riparian"]
+        if source_rz_main is None and not (nonponded_file or ponded_file or urban_file):
+            # Built in Python without ag or urban land: return flow, reuse
+            # and irrigation period data are not needed (IWFM takes blanks)
+            rf_file = ru_file = ip_file = ""
 
         # Column header depends on version
         if is_v412:
@@ -431,13 +430,13 @@ class RootZoneComponentWriter(TemplateWriter):
             "return_flow_file": rf_file,
             "reuse_file": ru_file,
             "irig_period_file": ip_file,
-            "moisture_src_file": "",
-            "ag_water_demand_file": "",
+            "moisture_src_file": self.config.generic_moisture_file,
+            "ag_water_demand_file": self.config.ag_water_demand_file,
             "lwu_budget_file": self.config.lwu_budget_file,
             "rz_budget_file": self.config.rz_budget_file,
             "lwu_zbudget_file": self.config.lwu_zbudget_file,
             "rz_zbudget_file": self.config.rz_zbudget_file,
-            "area_scale_file": "",
+            "area_scale_file": self.config.area_scale_file,
             "final_moisture_file": self.config.final_moisture_file,
             "k_factor": self.config.k_factor,
             "cprise_factor": self.config.cprise_factor,

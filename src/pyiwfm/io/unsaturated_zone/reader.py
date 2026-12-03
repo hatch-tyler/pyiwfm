@@ -38,6 +38,53 @@ from pyiwfm.io.ascii.reader import (
 logger = logging.getLogger(__name__)
 
 
+def _read_parametric_block(f: TextIO, n_groups: int, n_layers: int) -> list[str]:
+    """The raw lines of *n_groups* parametric grids (IWFM's
+    GetValuesFromParametricGrid): per group element ranges (up to a comment
+    line), NDP and
+    NEP, then NEP element rows of 5 integers and NDP nodes of ``3 + 5 *
+    n_layers`` values (Fortran list input: a node's values may span lines)."""
+    raw: list[str] = []
+
+    def values(n: int) -> list[str]:
+        """Read data lines until *n* values (tokens) are consumed."""
+        out: list[str] = []
+        while len(out) < n:
+            line = f.readline()
+            if not line:
+                break
+            raw.append(line)
+            if not line.strip() or line[0] in COMMENT_CHARS:
+                continue
+            body = line.split(" /")[0] if " /" in line else line
+            out.extend(body.split())
+        return out
+
+    def range_block() -> None:
+        """Element IDs/ranges: data lines up to the next comment line (IWFM
+        reads them as one block)."""
+        seen = False
+        while True:
+            line = f.readline()
+            if not line:
+                return
+            raw.append(line)
+            if line.strip() and line[0] not in COMMENT_CHARS:
+                seen = True
+            elif seen and line[:1] in COMMENT_CHARS:
+                return
+
+    for _ in range(n_groups):
+        range_block()  # e.g. "1-400", then a comment line
+        ndp_tok, nep_tok = values(1), values(1)
+        try:
+            ndp, nep = int(ndp_tok[0]), int(nep_tok[0])
+        except (ValueError, IndexError):
+            break
+        values(5 * nep + ndp * (3 + 5 * n_layers))
+    return raw
+
+
 @dataclass
 class UnsatZoneElementData:
     """Per-element unsaturated zone parameters for all layers.
@@ -102,6 +149,10 @@ class UnsatZoneMainConfig:
 
     # Per-element data (NGROUP == 0 only)
     element_data: list[UnsatZoneElementData] = field(default_factory=list)
+
+    # NGROUP > 0: the parametric grid lines as read (comments included),
+    # written back unchanged
+    parametric_grid_lines: list[str] = field(default_factory=list)
 
     # Initial conditions: element_id -> moisture per layer
     initial_soil_moisture: dict[int, NDArray[np.float64]] = field(default_factory=dict)
@@ -192,6 +243,11 @@ class UnsatZoneMainReader:
             time_unit_str = _next_data_or_empty(f)
             if time_unit_str:
                 config.time_unit = time_unit_str
+
+            if config.n_parametric_grids > 0:
+                config.parametric_grid_lines = _read_parametric_block(
+                    f, config.n_parametric_grids, config.n_layers
+                )
 
             # Per-element data (when NGROUP == 0)
             if config.n_parametric_grids == 0:

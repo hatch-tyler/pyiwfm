@@ -174,9 +174,13 @@ def load_from_preprocessor(
                                     from pyiwfm.components.stream import StreamRating
 
                                     stages, flows = rs.node_rating_tables[sn_id]
+                                    wets = rs.node_rating_wetted.get(sn_id)
                                     node.rating = StreamRating(
                                         stages=np.array(stages, dtype=np.float64),
                                         flows=np.array(flows, dtype=np.float64),
+                                        wetted_perimeters=(
+                                            np.array(wets, dtype=np.float64) if wets else None
+                                        ),
                                     )
                                 stream.add_node(node)
                         stream.add_reach(
@@ -222,6 +226,12 @@ def load_from_preprocessor(
             _record_component_failure(model, "lakes", config.lakes_file, e, strict=strict)
 
     model.metadata["source"] = "preprocessor"
+    try:  # titles, KOUT/KDEB and output units, written back on save
+        from pyiwfm.io.preprocessor.reader import read_preprocessor_settings
+
+        model.metadata["preprocessor_settings"] = read_preprocessor_settings(pp_file)
+    except (OSError, ValueError):
+        pass
     _resolve_stream_node_coordinates(model)
     _finalize_collected_errors(model, strict)
     return model

@@ -52,7 +52,10 @@ TS_KEY_MAPPING: dict[str, str] = {
     "rootzone_return_flow_ts": "rootzone_return_flow",
     "rootzone_reuse_ts": "rootzone_reuse",
     "rootzone_irig_period_ts": "rootzone_irig_period",
-    "rootzone_ag_demand_ts": "rootzone_surface_flow_dest",
+    "rootzone_ag_demand_ts": "rootzone_ag_demand",
+    "rootzone_generic_moisture_ts": "rootzone_generic_moisture",
+    # integer (type, ID) pairs: copied as is, never converted to DSS
+    "rootzone_surface_flow_dest": "rootzone_surface_flow_dest",
 }
 
 # DSS C-part parameter codes for each TS type
@@ -169,7 +172,7 @@ class TimeSeriesCopier:
         source_is_dss = source.suffix.lower() == ".dss"
         target_is_dss = self.config.ts_format == OutputFormat.DSS
 
-        if not source_is_dss and target_is_dss:
+        if not source_is_dss and target_is_dss and key in TS_DSS_PARAMS:
             # Text -> DSS: read text, write DSS data, write stub .dat file
             self._convert_text_to_dss(source, dest, key)
         else:
@@ -701,6 +704,21 @@ class CompleteModelWriter:
                 cprise_factor=rz_cprise_factor,
                 k_time_unit=rz_k_time_unit,
             )
+            # Auxiliary files of a model read from IWFM files: the copies the
+            # time-series step makes (and the area scaling output it had)
+            src = self.model.source_files
+            if src.get("rootzone_generic_moisture_ts"):
+                rz_config.generic_moisture_file = self.config.get_relative_path(
+                    "simulation_main", "rootzone_generic_moisture"
+                )
+            if src.get("rootzone_ag_demand_ts"):
+                rz_config.ag_water_demand_file = self.config.get_relative_path(
+                    "simulation_main", "rootzone_ag_demand"
+                )
+            if self.model.metadata.get("rootzone_area_scale_output"):
+                rz_config.area_scale_file = self.config.get_relative_path(
+                    "simulation_main", "results_rz_area_scale"
+                )
             if self.model.metadata.get("rootzone_convergence") is not None:
                 rz_config.convergence = float(self.model.metadata["rootzone_convergence"])
             if self.model.metadata.get("rootzone_max_iterations") is not None:
@@ -1026,7 +1044,9 @@ class CompleteModelWriter:
             sim_config.supply_adjust = ""
 
         # Small watershed and unsaturated zone (pass-through, not regenerated)
-        if self.model.source_files.get("swshed_main"):
+        if self.model.source_files.get("swshed_main") or (
+            self.model.small_watersheds is not None and self.config.get_path("swshed_main").exists()
+        ):
             sim_config.swshed_main = self.config.get_relative_path("simulation_main", "swshed_main")
         if self.model.source_files.get("unsatzone_main") or (
             self.model.unsaturated_zone is not None
