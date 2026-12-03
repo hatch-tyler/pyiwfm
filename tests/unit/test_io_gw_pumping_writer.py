@@ -28,6 +28,17 @@ from pyiwfm.io.groundwater.pumping_writer import (
 )
 
 
+def _nums(text: str) -> set[float]:
+    """Every number in *text* (formats vary; compare values)."""
+    out = set()
+    for tok in text.split():
+        try:
+            out.add(float(tok))
+        except ValueError:
+            pass
+    return out
+
+
 class TestWriteComment:
     def test_basic_comment(self) -> None:
         buf = io.StringIO()
@@ -233,8 +244,8 @@ class TestWriteWellSpecFile:
         # Find structural data lines (after header lines)
         # Header: comment, NWELL, FACTXY, FACTR, FACTLT = 5 lines
         struct_line_1 = lines[5]
-        assert "50.0000" in struct_line_1  # x / factor_xy = 100 / 2 = 50
-        assert "100.0000" in struct_line_1  # y / factor_xy = 200 / 2 = 100
+        assert 50.0 in _nums(struct_line_1)  # x / factor_xy = 100 / 2 = 50
+        assert 100.0 in _nums(struct_line_1)  # y / factor_xy = 200 / 2 = 100
         assert "/ Well A" in struct_line_1
 
     def test_well_name_present(self, tmp_path: Path) -> None:
@@ -272,8 +283,8 @@ class TestWriteWellSpecFile:
         write_well_spec_file(config, out)
 
         text = out.read_text()
-        assert "100.0000" in text
-        assert "200.0000" in text
+        assert 100.0 in _nums(text)
+        assert 200.0 in _nums(text)
 
     def test_zero_factor_radius(self, tmp_path: Path) -> None:
         """When factor_radius is 0 (falsy), diameter = radius * 2.0 (no division)."""
@@ -292,7 +303,7 @@ class TestWriteWellSpecFile:
 
         text = out.read_text()
         # diameter = 0.5 * 2.0 = 1.0
-        assert "1.0000" in text
+        assert 1.0 in _nums(text)
 
     def test_zero_factor_length(self, tmp_path: Path) -> None:
         """When factor_length is 0 (falsy), perf_top and perf_bottom are written as-is."""
@@ -310,8 +321,8 @@ class TestWriteWellSpecFile:
         write_well_spec_file(config, out)
 
         text = out.read_text()
-        assert "50.0000" in text
-        assert "10.0000" in text
+        assert 50.0 in _nums(text)
+        assert 10.0 in _nums(text)
 
     def test_pumping_specs_written(self, tmp_path: Path) -> None:
         config = self._make_config()
@@ -320,8 +331,8 @@ class TestWriteWellSpecFile:
 
         text = out.read_text()
         # Check pump_fraction values
-        assert "1.0000" in text
-        assert "0.5000" in text
+        assert 1.0 in _nums(text)
+        assert 0.5 in _nums(text)
 
     def test_groups_with_multiple_elements(self, tmp_path: Path) -> None:
         config = self._make_config()
@@ -436,12 +447,12 @@ class TestWriteElemPumpFile:
 
         text = out.read_text()
         # Check layer factors are formatted
-        assert "0.5000" in text
-        assert "0.3000" in text
-        assert "0.2000" in text
+        assert 0.5 in _nums(text)
+        assert 0.3 in _nums(text)
+        assert 0.2 in _nums(text)
         # Check second spec
-        assert "0.7500" in text
-        assert "0.9000" in text
+        assert 0.75 in _nums(text)
+        assert 0.9 in _nums(text)
 
     def test_elem_groups_written(self, tmp_path: Path) -> None:
         config = self._make_config()
@@ -525,7 +536,7 @@ class TestWriteElemPumpFile:
         write_elem_pump_file(config, out, n_layers=1)
 
         text = out.read_text()
-        assert "1.0000" in text
+        assert 1.0 in _nums(text)
 
     def test_empty_groups(self, tmp_path: Path) -> None:
         config = PumpingConfig(

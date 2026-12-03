@@ -91,11 +91,18 @@ class TheisCase:
         return self.ss * self.thickness
 
 
-def build_theis_model(case: TheisCase) -> tuple[IWFMModel, NDArray[np.float64]]:
+def build_theis_model(
+    case: TheisCase, as_well: bool = False
+) -> tuple[IWFMModel, NDArray[np.float64]]:
     """The Theis problem as an IWFM model.
 
     Returns the model and the x coordinates of the nodes on the ray
-    ``y = 0, x >= 0`` (the well is the node at the origin).
+    ``y = 0, x >= 0`` (the well is the node at the origin). ``as_well``:
+    the pumping is a well screened over the aquifer (well and pumping data
+    files) instead of a specified-flow boundary condition. IWFM shares a
+    well's pumping equally among the nodes of the element it is in, so the
+    well is at the centre of the element north-east of the origin,
+    ``(spacing / 2, spacing / 2)``.
     """
     axis = graded_axis(case.first_spacing, case.growth, case.extent)
     mesh = quad_mesh(axis, axis)
@@ -129,11 +136,31 @@ def build_theis_model(case: TheisCase) -> tuple[IWFMModel, NDArray[np.float64]]:
 
     centre = len(axis) // 2
     well_node = centre * len(axis) + centre + 1
-    gw.boundary_conditions.append(
-        BoundaryCondition(
-            id=1, bc_type="specified_flow", nodes=[well_node], values=[-case.q], layer=1
+    if as_well:
+        from pyiwfm.components.groundwater import Well
+
+        gw.add_well(
+            Well(
+                id=1,
+                x=case.first_spacing / 2.0,
+                y=case.first_spacing / 2.0,
+                element=0,
+                name="THEIS",
+                top_screen=top,
+                bottom_screen=bottom,
+                radius=0.5,
+                pump_rate=case.q,  # pumping positive
+                pump_column=1,
+                dist_method=0,
+                dest_type=0,  # outside the model
+            )
         )
-    )
+    else:
+        gw.boundary_conditions.append(
+            BoundaryCondition(
+                id=1, bc_type="specified_flow", nodes=[well_node], values=[-case.q], layer=1
+            )
+        )
 
     # Head hydrographs at the observation radii (east of the well)
     for r in case.observation_radii:
@@ -2340,3 +2367,81 @@ def read_rootzone_budget(model_dir: Path) -> list:
 
     reader = BudgetReader(model_dir / "Results" / "RootZone.hdf")
     return [reader.get_dataframe(i) for i in range(len(reader.locations))]
+
+
+@dataclass
+class GeneralHeadCase:
+    """Steady confined flow along a strip from a general-head boundary at
+    x = 0 (external head ``h_boundary``, conductance ``conductance`` at each
+    of the two edge nodes) to a fixed head ``h_right`` at x = length: the
+    boundary and the aquifer resist in series, so the flow is
+    ``Q = dh / (1 / (2 C) + L / (T W))`` and the head falls linearly.
+    ``max_flow`` (per node): a constrained general-head boundary whose cap
+    binds, so ``Q = 2 max_flow``."""
+
+    kh: float = 10.0  # ft/day
+    thickness: float = 100.0  # ft -> T = 1000 ft^2/day
+    length: float = 2_000.0  # ft
+    spacing: float = 50.0  # ft (W)
+    conductance: float = 100.0  # ft^2/day per node
+    h_boundary: float = 1_110.0
+    h_right: float = 1_100.0
+    max_flow: float | None = None  # cu.ft/day per node
+    observation_x: tuple[float, ...] = (0.0, 500.0, 1000.0, 1500.0)
+    days: int = 5
+    start: datetime = datetime(2000, 1, 1)
+
+    @property
+    def flow(self) -> float:
+        """Steady flow from the boundary into the strip, cu.ft/day."""
+        if self.max_flow is not None:
+            return 2.0 * self.max_flow
+        resistance = 1.0 / (2.0 * self.conductance) + self.length / (
+            self.kh * self.thickness * self.spacing
+        )
+        return (self.h_boundary - self.h_right) / resistance
+
+    def head(self, x: float) -> float:
+        return self.h_right + self.flow * (self.length - x) / (
+            self.kh * self.thickness * self.spacing
+        )
+
+
+def build_general_head_model(case: GeneralHeadCase) -> IWFMModel:
+    """The general-head problem; hydrographs ``X{x}`` on y = 0."""
+    mesh, xs = _strip(case.length, case.spacing)
+    nx = len(xs)
+    top = 1000.0
+    strat, gw = _one_layer(mesh, top, top - case.thickness, case.kh, 1.0e-7, 0.1, case.h_right)
+    left, right = [1, nx + 1], [nx, 2 * nx]
+    gw.boundary_conditions = [
+        BoundaryCondition(
+            id=1,
+            bc_type="specified_head",
+            nodes=right,
+            values=[case.h_right] * 2,
+            layer=1,
+        ),
+        BoundaryCondition(
+            id=2,
+            bc_type="general_head" if case.max_flow is None else "constrained_general_head",
+            nodes=left,
+            values=[case.h_boundary] * 2,
+            layer=1,
+            conductance=[case.conductance] * 2,
+            constraining_head=top - case.thickness,  # below every head: no effect
+            max_flow=case.max_flow or 0.0,
+        ),
+    ]
+    for x in case.observation_x:
+        i = int(round(x / case.spacing))
+        gw.hydrograph_locations.append(
+            HydrographLocation(node_id=i + 1, layer=1, x=float(xs[i]), y=0.0, name=f"X{int(x)}")
+        )
+    return IWFMModel(
+        name="GeneralHead",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata=_metadata(case.start, case.days, "DAY"),
+    )

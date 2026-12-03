@@ -129,6 +129,8 @@ class GWWriterConfig(BaseComponentWriterConfig):
     ts_pumping_file: str = "TSPumping.dat"
     spec_head_bc_file: str = "SpecHeadBC.dat"
     spec_flow_bc_file: str = "SpecFlowBC.dat"
+    gen_head_bc_file: str = "GenHeadBC.dat"
+    constrained_gh_bc_file: str = "ConstrainedGHBC.dat"
     bound_tsd_file: str = "BoundTSD.dat"
 
     # Output files (optional)
@@ -253,6 +255,10 @@ class GWComponentWriter(TemplateWriter):
                     results["spec_head_bc"] = self.write_spec_head_bc()
                 if spec_flow:
                     results["spec_flow_bc"] = self.write_spec_flow_bc()
+                if any(bc.bc_type == "general_head" for bc in gw.boundary_conditions):
+                    results["gen_head_bc"] = self.write_gen_head_bc()
+                if any(bc.bc_type == "constrained_general_head" for bc in gw.boundary_conditions):
+                    results["constrained_gh_bc"] = self.write_constrained_gh_bc()
                 ts_path = self.write_bc_ts_data()
                 if ts_path:
                     results["bc_ts_data"] = ts_path
@@ -617,6 +623,8 @@ class GWComponentWriter(TemplateWriter):
         # Group BCs by type
         spec_head = [bc for bc in bcs if bc.bc_type == "specified_head"]
         spec_flow = [bc for bc in bcs if bc.bc_type == "specified_flow"]
+        gen_head = [bc for bc in bcs if bc.bc_type == "general_head"]
+        cgh = [bc for bc in bcs if bc.bc_type == "constrained_general_head"]
 
         generation_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         subdir = self.config.gw_subdir
@@ -636,8 +644,10 @@ class GWComponentWriter(TemplateWriter):
             # File order: SpecFlow, SpecHead, GenHead, ConstrainedGH, TS data.
             "spec_flow_bc_file": f"{prefix}{self.config.spec_flow_bc_file}" if spec_flow else "",
             "spec_head_bc_file": f"{prefix}{self.config.spec_head_bc_file}" if spec_head else "",
-            "gen_head_bc_file": "",
-            "constrained_gh_bc_file": "",
+            "gen_head_bc_file": f"{prefix}{self.config.gen_head_bc_file}" if gen_head else "",
+            "constrained_gh_bc_file": (
+                f"{prefix}{self.config.constrained_gh_bc_file}" if cgh else ""
+            ),
             "ts_data_file": f"{prefix}{self.config.bound_tsd_file}"
             if self._has_bc_ts_data(bcs)
             else "",
@@ -889,6 +899,85 @@ class GWComponentWriter(TemplateWriter):
         logger.info(f"Wrote spec head BC file: {output_path}")
         return output_path
 
+    def _boundary_config(self) -> Any:
+        """General-head and constrained general-head BCs of the model as a
+        :class:`~pyiwfm.io.groundwater.boundary.GWBoundaryConfig`. Factors
+        and time units come from the BC files the model was read from (the
+        model holds converted values), else 1 and 1DAY: conductances per day."""
+        from pyiwfm.io.groundwater.boundary import (
+            ConstrainedGeneralHeadBC,
+            GeneralHeadBC,
+            GWBoundaryConfig,
+        )
+
+        gw = self.model.groundwater
+        src = getattr(gw, "bc_config", None)
+        cfg = GWBoundaryConfig()
+        if isinstance(src, GWBoundaryConfig):
+            for name in (
+                "gh_head_factor",
+                "gh_conductance_factor",
+                "gh_time_unit",
+                "cgh_head_factor",
+                "cgh_max_flow_factor",
+                "cgh_head_time_unit",
+                "cgh_conductance_factor",
+                "cgh_conductance_time_unit",
+            ):
+                setattr(cfg, name, getattr(src, name))
+        for name in ("gh_time_unit", "cgh_head_time_unit", "cgh_conductance_time_unit"):
+            if not getattr(cfg, name):
+                setattr(cfg, name, "1DAY")
+        for bc in gw.boundary_conditions if gw else []:
+            for k, node in enumerate(bc.nodes):
+                value = bc.values[k] if k < len(bc.values) else bc.values[-1]
+                cond = (
+                    bc.conductance[k]
+                    if k < len(bc.conductance)
+                    else (bc.conductance[-1] if bc.conductance else 0.0)
+                )
+                if bc.bc_type == "general_head":
+                    cfg.general_head_bcs.append(
+                        GeneralHeadBC(
+                            node_id=node,
+                            layer=bc.layer,
+                            ts_column=bc.ts_column,
+                            external_head=value,
+                            conductance=cond,
+                        )
+                    )
+                elif bc.bc_type == "constrained_general_head":
+                    cfg.constrained_gh_bcs.append(
+                        ConstrainedGeneralHeadBC(
+                            node_id=node,
+                            layer=bc.layer,
+                            ts_column=bc.ts_column,
+                            external_head=value,
+                            conductance=cond,
+                            constraining_head=bc.constraining_head,
+                            max_flow_ts_column=bc.max_flow_ts_column,
+                            max_flow=bc.max_flow,
+                        )
+                    )
+        return cfg
+
+    def write_gen_head_bc(self) -> Path:
+        """Write the general-head boundary condition file (``NGB FACTH
+        FACTC TUNITC``, then ``INODE ILAYER ITSCOL BH BC`` per node)."""
+        from pyiwfm.io.groundwater.boundary_writer import write_general_head_bc
+
+        output_path = self.config.gw_dir / self.config.gen_head_bc_file
+        self._ensure_dir(output_path)
+        return write_general_head_bc(self._boundary_config(), output_path)
+
+    def write_constrained_gh_bc(self) -> Path:
+        """Write the constrained general-head boundary condition file."""
+        from pyiwfm.io.groundwater.boundary_writer import write_constrained_gh_bc
+
+        output_path = self.config.gw_dir / self.config.constrained_gh_bc_file
+        self._ensure_dir(output_path)
+        return write_constrained_gh_bc(self._boundary_config(), output_path)
+
     def _has_bc_ts_data(self, bcs: list[Any]) -> bool:
         """Whether the BC time-series file is needed (TSBCDATAFL)."""
         gw = self.model.groundwater
@@ -1007,102 +1096,110 @@ class GWComponentWriter(TemplateWriter):
         logger.info(f"Wrote BC time series file: {output_path}")
         return output_path
 
+    def _pumping_config(self) -> Any:
+        """The model's wells, element pumping and pumping element groups as
+        a :class:`~pyiwfm.io.groundwater.pumping.PumpingConfig` (values in
+        model units: conversion factors 1)."""
+        from pyiwfm.io.groundwater.pumping import (
+            ElementGroup,
+            ElementPumpingSpec,
+            PumpingConfig,
+            WellPumpingSpec,
+            WellSpec,
+        )
+
+        gw = self.model.groundwater
+        cfg = PumpingConfig()
+        if gw is None:
+            return cfg
+        for wid in sorted(gw.wells):
+            w = gw.wells[wid]
+            cfg.well_specs.append(
+                WellSpec(
+                    id=w.id,
+                    x=w.x,
+                    y=w.y,
+                    radius=getattr(w, "radius", 0.0),
+                    perf_top=getattr(w, "top_screen", 0.0),
+                    perf_bottom=getattr(w, "bottom_screen", 0.0),
+                    name=getattr(w, "name", "") or "",
+                )
+            )
+            cfg.well_pumping_specs.append(
+                WellPumpingSpec(
+                    well_id=w.id,
+                    pump_column=getattr(w, "pump_column", 0),
+                    pump_fraction=getattr(w, "pump_fraction", 1.0),
+                    dist_method=getattr(w, "dist_method", 0),
+                    dest_type=getattr(w, "dest_type", -1),
+                    dest_id=getattr(w, "dest_id", 0),
+                    irig_frac_column=getattr(w, "irig_frac_column", 0),
+                    adjust_column=getattr(w, "adjust_column", 0),
+                    pump_max_column=getattr(w, "pump_max_column", 0),
+                    pump_max_fraction=getattr(w, "pump_max_fraction", 0.0),
+                )
+            )
+        for ep in gw.element_pumping:
+            cfg.elem_pumping_specs.append(
+                ElementPumpingSpec(
+                    element_id=ep.element_id,
+                    pump_column=ep.pump_column,
+                    pump_fraction=ep.pump_fraction,
+                    dist_method=ep.dist_method,
+                    layer_factors=list(ep.layer_factors),
+                    dest_type=ep.dest_type,
+                    dest_id=ep.dest_id,
+                    irig_frac_column=ep.irig_frac_column,
+                    adjust_column=ep.adjust_column,
+                    pump_max_column=ep.pump_max_column,
+                    pump_max_fraction=ep.pump_max_fraction,
+                )
+            )
+        well_groups = getattr(gw, "well_element_groups", None) or {}
+        elem_groups = getattr(gw, "element_pumping_groups", None) or {}
+        if isinstance(well_groups, dict):
+            cfg.well_groups = [ElementGroup(id=k, elements=list(v)) for k, v in well_groups.items()]
+        if isinstance(elem_groups, dict):
+            cfg.elem_groups = [ElementGroup(id=k, elements=list(v)) for k, v in elem_groups.items()]
+        return cfg
+
     def write_well_specs(self) -> Path:
         """
-        Write the well specification file.
+        Write the well specification file in IWFM's layout: NWELL, FACTXY,
+        FACTR, FACTLT; ``ID X Y DIAMETER PERFTOP PERFBOTTOM`` per well; the
+        pumping settings per well (``ID ICOLWL FRACWL IOPTWL TYPDSTWL DSTWL
+        ICFIRIGWL ICADJWL ICWLMAX FWLMAX``); then the element groups.
 
         Returns
         -------
         Path
             Path to written file
         """
+        from pyiwfm.io.groundwater.pumping_writer import write_well_spec_file
+
         output_path = self.config.gw_dir / self.config.well_spec_file
         self._ensure_dir(output_path)
-
-        gw = self.model.groundwater
-        wells = gw.wells if gw else {}
-
-        generation_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        lines = [
-            "C*******************************************************************************",
-            "C                  WELL SPECIFICATION FILE",
-            "C",
-            "C             Generated by pyiwfm",
-            f"C             {generation_time}",
-            "C*******************************************************************************",
-            "C",
-            f"    {len(wells):<10}                         / NWELL",
-            "    1.0                         / FACTWL (well conversion factor)",
-            "C-------------------------------------------------------------------------------",
-            "C   ID   ELEM   X       Y       RBOT    RTOP    ICOL   NAME",
-            "C-------------------------------------------------------------------------------",
-        ]
-
-        col = 1
-        for well_id in sorted(wells.keys()):
-            well = wells[well_id]
-            name = well.name or f"Well_{well_id}"
-            lines.append(
-                f"    {well.id:<5} {well.element:>5}"
-                f"  {well.x:>12.2f}  {well.y:>12.2f}"
-                f"  {well.bottom_screen:>10.2f}  {well.top_screen:>10.2f}"
-                f"  {col:>5}  {name}"
-            )
-            col += 1
-
-        output_path.write_text("\n".join(lines) + "\n")
+        write_well_spec_file(self._pumping_config(), output_path)
         logger.info(f"Wrote well spec file: {output_path}")
         return output_path
 
     def write_elem_pump_specs(self) -> Path:
         """
-        Write the element-based pumping specification file.
+        Write the element pumping specification file (``ELEM ICOL FRAC
+        IOPT LF1..LFn TYPDST DST ICFIRIG ICADJ ICMAX FMAX`` per element,
+        then the element groups).
 
         Returns
         -------
         Path
             Path to written file
         """
+        from pyiwfm.io.groundwater.pumping_writer import write_elem_pump_file
+
         output_path = self.config.gw_dir / self.config.elem_pump_file
         self._ensure_dir(output_path)
-
-        gw = self.model.groundwater
-        elem_pumping = gw.element_pumping if gw else []
-
-        generation_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        lines = [
-            "C*******************************************************************************",
-            "C                  ELEMENT PUMPING SPECIFICATION FILE",
-            "C",
-            "C             Generated by pyiwfm",
-            f"C             {generation_time}",
-            "C*******************************************************************************",
-            "C",
-            f"     {len(elem_pumping)}                          / NSINK",
-        ]
-
-        for ep in elem_pumping:
-            # Format: ELEM ICOL FRAC IDIST LF1..LFn ITYPDST IDEST ICFIRIG ICFADJ ICFMAX FRACMAX
-            layer_facs = "".join(f"          {lf}" for lf in ep.layer_factors)
-            lines.append(
-                f"  {ep.element_id:<5}{ep.pump_column:>5}"
-                f"       {ep.pump_fraction}"
-                f"       {ep.dist_method}"
-                f"{layer_facs}"
-                f"          {ep.dest_type}"
-                f"         {ep.dest_id}"
-                f"        {ep.irig_frac_column}"
-                f"          {ep.adjust_column}"
-                f"         {ep.pump_max_column}"
-                f"       {ep.pump_max_fraction}"
-            )
-
-        # Element groups (NGRP)
-        lines.append("     0                 / NGRP")
-
-        output_path.write_text("\n".join(lines) + "\n")
+        n_layers = self.model.stratigraphy.n_layers if self.model.stratigraphy else 1
+        write_elem_pump_file(self._pumping_config(), output_path, n_layers=n_layers)
         logger.info(f"Wrote elem pump spec file: {output_path}")
         return output_path
 

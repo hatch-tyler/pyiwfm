@@ -35,6 +35,17 @@ from pyiwfm.io.groundwater.boundary_writer import (
 # ---------------------------------------------------------------------------
 
 
+def _nums(text: str) -> set[float]:
+    """Every number in *text* (formats vary; compare values)."""
+    out = set()
+    for tok in text.split():
+        try:
+            out.add(float(tok))
+        except ValueError:
+            pass
+    return out
+
+
 def _make_config(**overrides) -> GWBoundaryConfig:
     """Build a GWBoundaryConfig with sensible defaults, overridden by kwargs."""
     defaults = {
@@ -208,8 +219,8 @@ class TestWriteSpecifiedFlowBC:
         assert "FACT" in text
         assert "TUNIT" in text
         # flow = base_flow / factor = 100 / 1 = 100
-        assert "100.0000" in text
-        assert "200.0000" in text
+        assert 100.0 in _nums(text)
+        assert 200.0 in _nums(text)
 
     def test_factor_division(self, tmp_path: Path) -> None:
         """base_flow is divided by sp_flow_factor before writing."""
@@ -218,7 +229,7 @@ class TestWriteSpecifiedFlowBC:
         result = write_specified_flow_bc(cfg, tmp_path / "flow.dat")
         text = result.read_text()
         # 500 / 2 = 250
-        assert "250.0000" in text
+        assert 250.0 in _nums(text)
 
     def test_zero_factor_fallback(self, tmp_path: Path) -> None:
         """When factor is 0, the raw base_flow is written (no division)."""
@@ -226,7 +237,7 @@ class TestWriteSpecifiedFlowBC:
         cfg = _make_config(specified_flow_bcs=bcs, sp_flow_factor=0.0)
         result = write_specified_flow_bc(cfg, tmp_path / "flow.dat")
         text = result.read_text()
-        assert "123.0000" in text
+        assert 123.0 in _nums(text)
 
     def test_node_layer_ts_written(self, tmp_path: Path) -> None:
         bcs = [SpecifiedFlowBC(node_id=42, layer=3, ts_column=7, base_flow=0.0)]
@@ -267,8 +278,8 @@ class TestWriteSpecifiedHeadBC:
         text = result.read_text()
         assert "NHB" in text
         assert "FACT" in text
-        assert "50.0000" in text
-        assert "75.0000" in text
+        assert 50.0 in _nums(text)
+        assert 75.0 in _nums(text)
 
     def test_factor_division(self, tmp_path: Path) -> None:
         bcs = [SpecifiedHeadBC(node_id=1, layer=1, ts_column=0, head_value=300.0)]
@@ -276,14 +287,14 @@ class TestWriteSpecifiedHeadBC:
         result = write_specified_head_bc(cfg, tmp_path / "head.dat")
         text = result.read_text()
         # 300 / 3 = 100
-        assert "100.0000" in text
+        assert 100.0 in _nums(text)
 
     def test_zero_factor_fallback(self, tmp_path: Path) -> None:
         bcs = [SpecifiedHeadBC(node_id=1, layer=1, ts_column=0, head_value=88.0)]
         cfg = _make_config(specified_head_bcs=bcs, sp_head_factor=0.0)
         result = write_specified_head_bc(cfg, tmp_path / "head.dat")
         text = result.read_text()
-        assert "88.0000" in text
+        assert 88.0 in _nums(text)
 
     def test_node_layer_ts_written(self, tmp_path: Path) -> None:
         bcs = [SpecifiedHeadBC(node_id=99, layer=4, ts_column=12, head_value=0.0)]
@@ -336,7 +347,7 @@ class TestWriteGeneralHeadBC:
         assert "FACTH" in text
         assert "FACTC" in text
         assert "TUNIT" in text
-        assert "100.0000" in text
+        assert 100.0 in _nums(text)
         assert 0.5 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
 
     def test_factor_division(self, tmp_path: Path) -> None:
@@ -357,7 +368,7 @@ class TestWriteGeneralHeadBC:
         result = write_general_head_bc(cfg, tmp_path / "gh.dat")
         text = result.read_text()
         # head: 200 / 2 = 100; conductance: 6 / 3 = 2
-        assert "100.0000" in text
+        assert 100.0 in _nums(text)
         assert 2.0 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
 
     def test_zero_head_factor_fallback(self, tmp_path: Path) -> None:
@@ -377,7 +388,7 @@ class TestWriteGeneralHeadBC:
         )
         result = write_general_head_bc(cfg, tmp_path / "gh.dat")
         text = result.read_text()
-        assert "77.0000" in text
+        assert 77.0 in _nums(text)
 
     def test_zero_conductance_factor_fallback(self, tmp_path: Path) -> None:
         bcs = [
@@ -462,10 +473,10 @@ class TestWriteConstrainedGhBC:
         assert "TUNIT" in text
         assert "FACTC" in text
         assert "TUNITC" in text
-        assert "100.0000" in text
+        assert 100.0 in _nums(text)
         assert 0.5 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
-        assert "50.0000" in text
-        assert "10.0000" in text
+        assert 50.0 in _nums(text)
+        assert 10.0 in _nums(text)
 
     def test_factor_division(self, tmp_path: Path) -> None:
         bcs = [
@@ -489,10 +500,10 @@ class TestWriteConstrainedGhBC:
         result = write_constrained_gh_bc(cfg, tmp_path / "cgh.dat")
         text = result.read_text()
         # head: 400/2=200, cond: 9/3=3, constraining_head: 200/2=100, max_flow: 50/5=10
-        assert "200.0000" in text
+        assert 200.0 in _nums(text)
         assert 3.0 in [float(t) for t in text.split() if t.replace(".", "", 1).isdigit()]
-        assert "100.0000" in text
-        assert "10.0000" in text
+        assert 100.0 in _nums(text)
+        assert 10.0 in _nums(text)
 
     def test_zero_head_factor_fallback(self, tmp_path: Path) -> None:
         bcs = [
@@ -516,8 +527,8 @@ class TestWriteConstrainedGhBC:
         result = write_constrained_gh_bc(cfg, tmp_path / "cgh.dat")
         text = result.read_text()
         # Zero factor => raw values used for head and constraining_head
-        assert "77.0000" in text
-        assert "33.0000" in text
+        assert 77.0 in _nums(text)
+        assert 33.0 in _nums(text)
 
     def test_zero_conductance_factor_fallback(self, tmp_path: Path) -> None:
         bcs = [
@@ -563,7 +574,7 @@ class TestWriteConstrainedGhBC:
         )
         result = write_constrained_gh_bc(cfg, tmp_path / "cgh.dat")
         text = result.read_text()
-        assert "99.0000" in text
+        assert 99.0 in _nums(text)
 
     def test_multiple_bcs(self, tmp_path: Path) -> None:
         bcs = [
@@ -627,7 +638,7 @@ class TestOutputFormatting:
         assert parts[0] == "123"
         assert parts[1] == "2"
         assert parts[2] == "5"
-        assert parts[3] == "999.5000"
+        assert float(parts[3]) == 999.5
 
     def test_specified_head_bc_line_format(self, tmp_path: Path) -> None:
         bcs = [SpecifiedHeadBC(node_id=456, layer=3, ts_column=7, head_value=88.25)]
@@ -639,7 +650,7 @@ class TestOutputFormatting:
         assert parts[0] == "456"
         assert parts[1] == "3"
         assert parts[2] == "7"
-        assert parts[3] == "88.2500"
+        assert float(parts[3]) == 88.25
 
     def test_general_head_bc_line_format(self, tmp_path: Path) -> None:
         bcs = [
@@ -659,7 +670,7 @@ class TestOutputFormatting:
         assert parts[0] == "789"
         assert parts[1] == "1"
         assert parts[2] == "2"
-        assert parts[3] == "150.0000"
+        assert float(parts[3]) == 150.0
         assert parts[4] == "0.001234"
 
     def test_constrained_gh_bc_line_format(self, tmp_path: Path) -> None:
@@ -683,11 +694,11 @@ class TestOutputFormatting:
         assert parts[0] == "321"
         assert parts[1] == "2"
         assert parts[2] == "4"
-        assert parts[3] == "500.0000"
+        assert float(parts[3]) == 500.0
         assert float(parts[4]) == 1.5
-        assert parts[5] == "250.0000"
+        assert float(parts[5]) == 250.0
         assert parts[6] == "6"
-        assert parts[7] == "75.0000"
+        assert float(parts[7]) == 75.0
 
 
 class TestStringPathAcceptance:

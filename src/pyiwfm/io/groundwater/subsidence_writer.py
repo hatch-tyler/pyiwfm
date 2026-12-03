@@ -18,6 +18,7 @@ import numpy as np
 from pyiwfm.io.ascii.writer import (
     ensure_parent_dir as _ensure_parent_dir,
 )
+from pyiwfm.io.ascii.writer import to_iwfm_path
 from pyiwfm.io.ascii.writer import (
     write_comment as _write_comment,
 )
@@ -52,6 +53,14 @@ def write_subsidence_main(config: SubsidenceConfig, filepath: Path | str) -> Pat
         # Version header
         if config.version:
             f.write(f"#{config.version}\n")
+
+        # v4.1/v5.1 (IWFM fork): subsidence-at-all-nodes output, before the
+        # IC file (IWFM reads this line first; leaving it out shifts the rest)
+        if config.version in ("4.1", "4_1", "5.1", "5_1"):
+            all_subs = config._raw_all_subs_out_file or (
+                to_iwfm_path(config.all_subs_out_file) if config.all_subs_out_file else ""
+            )
+            _write_value(f, all_subs, "Subsidence at all nodes output file")
 
         # IC file (use raw path for roundtrip fidelity)
         ic_str = config._raw_ic_file or str(config.ic_file or "")

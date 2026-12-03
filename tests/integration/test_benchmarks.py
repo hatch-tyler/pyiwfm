@@ -99,6 +99,7 @@ from tests.integration.benchmark_models import (
     DrainCase,
     DupuitCase,
     FloodWaveCase,
+    GeneralHeadCase,
     HantushCase,
     ImageWellCase,
     ManningChannelCase,
@@ -119,6 +120,7 @@ from tests.integration.benchmark_models import (
     build_drain_model,
     build_dupuit_model,
     build_flood_wave_model,
+    build_general_head_model,
     build_hantush_model,
     build_image_well_model,
     build_manning_channel_model,
@@ -290,6 +292,49 @@ def test_theis_budget(theis_run) -> None:  # noqa: ANN001
     assert pumped > 0
     assert released == pytest.approx(pumped, rel=1e-4)
     assert np.max(np.abs(df["DISCREPANCY"])) < 1e-4 * pumped
+
+
+@pytest.fixture(scope="module")
+def theis_well_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = TheisCase(days=2)
+    model, ray = build_theis_model(case, as_well=True)
+    model_dir = tmp_path_factory.mktemp("theis_well") / "TheisWell"
+    _write_and_run(model, model_dir, benchmark_executables)
+    return case, model, ray, model_dir
+
+
+def test_theis_well(theis_well_run) -> None:  # noqa: ANN001
+    """The Theis well as an IWFM well (pyiwfm's well and pumping files, read
+    by IWFM): it pumps its rate, and beyond two cells the drawdown follows
+    Theis around the well's element centre."""
+    case, model, _ray, model_dir = theis_well_run
+    pumped = _gw_budget(model_dir)["PUMPING"].to_numpy() * 24.0  # cu.ft/day
+    np.testing.assert_allclose(np.abs(pumped), case.q, rtol=1e-6)
+    heads = _heads(model_dir)
+    h0 = float(model.groundwater.heads[0, 0])
+    frame = heads.get_frame(heads.times.index(case.start + timedelta(days=2)))
+    well = model.groundwater.wells[1]
+    for loc in model.groundwater.hydrograph_locations[1:]:  # 200 ft and beyond
+        r = math.hypot(loc.x - well.x, loc.y - well.y)
+        simulated = h0 - frame[loc.node_id - 1, 0]
+        exact = theis_drawdown(case.q, case.transmissivity, case.storativity, [r], 2.0)[0]
+        assert simulated == pytest.approx(exact, rel=THEIS_REL_TOL), f"r = {r:.0f}"
+
+
+@pytest.mark.parametrize("max_flow", [None, 50.0], ids=["general", "constrained"])
+def test_general_head_boundary(tmp_path, benchmark_executables, max_flow) -> None:  # noqa: ANN001
+    """Steady flow from a general-head boundary (boundary and aquifer
+    resistances in series), and from a constrained one whose cap binds:
+    the heads along the strip (pyiwfm's general-head files, read by IWFM)."""
+    case = GeneralHeadCase(max_flow=max_flow)
+    model_dir = _write_and_run(
+        build_general_head_model(case), tmp_path / "GeneralHead", benchmark_executables
+    )
+    heads = _hydrographs(model_dir)[:, -1]
+    exact = [case.head(x) for x in case.observation_x]
+    np.testing.assert_allclose(heads, exact, atol=HEAD_OUTPUT_TOL)
+    # the boundary moved water: the head at x = 0 is above the fixed head
+    assert heads[0] > case.h_right + 1.0
 
 
 # Hantush-Jacob: after the first day ~1% off, ~2.7% at 2000 ft on day 1
@@ -1657,6 +1702,27 @@ def test_no_delay_interbeds_ibs1(tmp_path, benchmark_executables) -> None:  # no
         case.interbed_thickness,
     )
     np.testing.assert_allclose(sim, exact, rtol=2e-3, atol=1e-7)
+
+
+@pytest.mark.skipif(
+    not BENCHMARK_BIN, reason="subsidence v5.1 is read by the IWFM fork only (IWFM_BENCHMARK_BIN)"
+)
+def test_terzaghi_subsidence_v51(tmp_path, benchmark_executables, terzaghi_run) -> None:  # noqa: ANN001
+    """The fork's subsidence v5.1 (v5.0 plus the subsidence-at-all-nodes
+    output line): pyiwfm's v5.1 file gives the v5.0 compaction and the
+    extra output."""
+    case, _model_dir, budget = terzaghi_run
+    model = build_terzaghi_model(case)
+    cfg = model.groundwater.subsidence_config
+    cfg.version = "5.1"
+    cfg._raw_all_subs_out_file = "..\\Results\\SubsidenceAll.out"
+    model_dir = tmp_path / "TerzaghiV51"
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    run_model(model_dir, benchmark_executables)
+    v51 = BudgetReader(model_dir / "Results" / "GW.hdf").get_dataframe(0)
+    np.testing.assert_allclose(v51["CUM_SUBSIDENCE"], budget["CUM_SUBSIDENCE"], rtol=1e-9)
+    assert (model_dir / "Results" / "SubsidenceAll.out").stat().st_size > 0
 
 
 @pytest.mark.skipif(

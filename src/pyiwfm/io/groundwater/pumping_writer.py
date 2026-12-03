@@ -79,18 +79,18 @@ def write_well_spec_file(config: PumpingConfig, filepath: Path | str) -> Path:
             pb = ws.perf_bottom / config.factor_length if config.factor_length else ws.perf_bottom
             name_part = f"  / {ws.name}" if ws.name else ""
             f.write(
-                f"     {ws.id:>6d}  {x:>15.4f}  {y:>15.4f}  "
-                f"{diameter:>10.4f}  {pt:>12.4f}  {pb:>12.4f}{name_part}\n"
+                f"     {ws.id:>6d}  {x:>16.8g}  {y:>16.8g}  "
+                f"{diameter:>12.8g}  {pt:>14.8g}  {pb:>14.8g}{name_part}\n"
             )
 
         # Pumping specifications
         for wps in config.well_pumping_specs:
             f.write(
                 f"     {wps.well_id:>6d}  {wps.pump_column:>4d}  "
-                f"{wps.pump_fraction:>8.4f}  {wps.dist_method:>3d}  "
+                f"{wps.pump_fraction:>12.8g}  {wps.dist_method:>3d}  "
                 f"{wps.dest_type:>3d}  {wps.dest_id:>6d}  "
                 f"{wps.irig_frac_column:>4d}  {wps.adjust_column:>4d}  "
-                f"{wps.pump_max_column:>4d}  {wps.pump_max_fraction:>8.4f}\n"
+                f"{wps.pump_max_column:>4d}  {wps.pump_max_fraction:>12.8g}\n"
             )
 
         # Element groups
@@ -116,14 +116,14 @@ def write_elem_pump_file(config: PumpingConfig, filepath: Path | str, n_layers: 
         _write_value(f, len(config.elem_pumping_specs), "NSINK")
 
         for eps in config.elem_pumping_specs:
-            layer_str = "  ".join(f"{lf:>8.4f}" for lf in eps.layer_factors)
+            layer_str = "  ".join(f"{lf:>12.8g}" for lf in eps.layer_factors)
             f.write(
                 f"     {eps.element_id:>6d}  {eps.pump_column:>4d}  "
-                f"{eps.pump_fraction:>8.4f}  {eps.dist_method:>3d}  "
+                f"{eps.pump_fraction:>12.8g}  {eps.dist_method:>3d}  "
                 f"{layer_str}  "
                 f"{eps.dest_type:>3d}  {eps.dest_id:>6d}  "
                 f"{eps.irig_frac_column:>4d}  {eps.adjust_column:>4d}  "
-                f"{eps.pump_max_column:>4d}  {eps.pump_max_fraction:>8.4f}\n"
+                f"{eps.pump_max_column:>4d}  {eps.pump_max_fraction:>12.8g}\n"
             )
 
         # Element groups

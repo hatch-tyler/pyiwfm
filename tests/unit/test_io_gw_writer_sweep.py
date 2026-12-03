@@ -315,7 +315,7 @@ class TestWriteElemPumpSpecs:
 
         content = output_path.read_text()
         assert "NSINK" in content
-        assert "NGRP" in content
+        assert "NGROUPS" in content
         # Element ID should appear
         assert "1" in content
 

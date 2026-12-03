@@ -471,6 +471,10 @@ class AppGW(BaseComponent):
     boundary_conditions: list[BoundaryCondition] = field(default_factory=list)
     tile_drains: dict[int, TileDrain] = field(default_factory=dict)
     element_pumping: list[ElementPumping] = field(default_factory=list)
+    # Element groups that pumping is delivered to (destination type 3):
+    # group ID -> element IDs, for wells and for element pumping
+    well_element_groups: dict[int, list[int]] = field(default_factory=dict)
+    element_pumping_groups: dict[int, list[int]] = field(default_factory=dict)
     subsidence: list[Subsidence] = field(default_factory=list)
     node_subsidence: list[NodeSubsidence] = field(default_factory=list)
     sub_irrigations: list[SubIrrigation] = field(default_factory=list)

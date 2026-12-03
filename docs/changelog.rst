@@ -364,6 +364,26 @@ Fixed
   hourly steps): IWFM applies the first record at start-up and then
   converts all specified flows to the time step. Official 2026.0.1848 and
   the fork.
+- **Models with wells could not be run.** The model writer wrote the well
+  file in a layout IWFM does not read (one factor instead of FACTXY, FACTR
+  and FACTLT; ``ID ELEM X Y RBOT RTOP ICOL NAME`` rows) and without the
+  wells' pumping settings, and both pumping files without their element
+  groups (pumping delivered to an element group pointed at nothing). Both
+  files are now written in IWFM's layout with the per-well settings and the
+  groups (``AppGW.well_element_groups`` / ``element_pumping_groups``, now
+  kept when a model is read); fractions and layer factors keep their
+  precision (4 decimals before). New benchmark: the Theis well as an IWFM
+  well.
+- **General-head and constrained general-head boundary conditions were
+  dropped on writing.** Their files were never written and the BC main file
+  named neither; a general-head BC's time-series column was lost on
+  reading. Both are written now (factors and time units of the source
+  model, or 1 and 1DAY), heads and flows at full precision. New benchmark:
+  steady flow through a general-head boundary and a constrained one whose
+  cap binds.
+- **Subsidence v4.1 and v5.1 (IWFM fork) files were shifted by a line**:
+  the subsidence-at-all-nodes output line after the version was not
+  written, so IWFM read every later value one line off.
 - **Texture2Par could not write its files.** ``write_groundwater_file``,
   ``write_subsidence_file``, ``write_unsaturated_file``,
   ``write_rootzone_file``, ``write_streams_file`` and

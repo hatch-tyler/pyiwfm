@@ -274,6 +274,7 @@ def load_from_simulation_with_preprocessor(
                                         values=[gh_bc.external_head],
                                         layer=gh_bc.layer,
                                         conductance=[gh_bc.conductance],
+                                        ts_column=gh_bc.ts_column,
                                     )
                                 )
                             for cgh_bc in bc_config.constrained_gh_bcs:
@@ -382,6 +383,14 @@ def load_from_simulation_with_preprocessor(
                                         pump_max_fraction=eps.pump_max_fraction,
                                     )
                                 )
+
+                            # Element groups (pumping destination type 3)
+                            gw.well_element_groups = {
+                                g.id: list(g.elements) for g in pump_config.well_groups
+                            }
+                            gw.element_pumping_groups = {
+                                g.id: list(g.elements) for g in pump_config.elem_groups
+                            }
 
                             # Store pumping TS file path
                             if pump_config.ts_data_file:
