@@ -9,6 +9,7 @@ together, and the results are compared with an analytical solution.
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1617,10 +1618,17 @@ def read_vertical_flow(model_dir: Path) -> NDArray[np.float64]:
 
 def run_model(model_dir: Path, exes: IWFMExecutables) -> None:
     """Run the PreProcessor and Simulation of a model written by pyiwfm."""
+    # IWFM_BENCHMARK_TIMEOUT_SCALE stretches the timeouts (debug or coverage
+    # builds of IWFM are many times slower on the large meshes)
+    scale = float(os.environ.get("IWFM_BENCHMARK_TIMEOUT_SCALE", "1"))
     runner = IWFMRunner(executables=exes)
-    pp = runner.run_preprocessor(model_dir / "Preprocessor" / "Preprocessor.in", timeout=300)
+    pp = runner.run_preprocessor(
+        model_dir / "Preprocessor" / "Preprocessor.in", timeout=300 * scale
+    )
     assert pp.success, f"PreProcessor failed: {pp.errors[:5]}"
-    sim = runner.run_simulation(model_dir / "Simulation" / "Simulation_MAIN.IN", timeout=900)
+    sim = runner.run_simulation(
+        model_dir / "Simulation" / "Simulation_MAIN.IN", timeout=900 * scale
+    )
     assert sim.success, f"Simulation failed: {sim.errors[:5]}"
 
 

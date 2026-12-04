@@ -220,6 +220,22 @@ class IWFMRunner:
             return self.working_dir
         return main_file.parent
 
+    @staticmethod
+    def _prompt_name(path: Path, work_dir: Path) -> str:
+        """The file name to answer IWFM's opening prompt with.
+
+        IWFM reads the name list-directed (``READ (*,*)``), where a ``/``
+        ends the value: an absolute Unix path (or a Windows path with
+        forward slashes) comes back blank. A file in the working directory
+        is therefore given by its bare name; any other by its full path.
+        """
+        try:
+            if path.parent.resolve() == Path(work_dir).resolve():
+                return path.name + "\n"
+        except OSError:
+            pass
+        return str(path) + "\n"
+
     def _parse_log_messages(
         self,
         log_content: str,
@@ -371,7 +387,7 @@ class IWFMRunner:
         run_started = datetime.now().timestamp()
         return_code, stdout, stderr, elapsed = self._run_executable(
             self.executables.preprocessor,
-            str(main_file) + "\n",
+            self._prompt_name(main_file, work_dir),
             work_dir,
             timeout,
         )
@@ -482,7 +498,7 @@ class IWFMRunner:
         run_started = datetime.now().timestamp()
         return_code, stdout, stderr, elapsed = self._run_executable(
             executable,
-            str(main_file) + "\n",
+            self._prompt_name(main_file, work_dir),
             work_dir,
             timeout,
         )
@@ -596,7 +612,7 @@ class IWFMRunner:
 
         # Build input for budget processor
         # Default: just provide the budget file path
-        input_text = instructions or (str(budget_file) + "\n")
+        input_text = instructions or self._prompt_name(budget_file, work_dir)
 
         # Run the budget processor
         run_started = datetime.now().timestamp()
@@ -675,7 +691,7 @@ class IWFMRunner:
         )
 
         # Build input for zbudget processor
-        input_text = instructions or (str(zbudget_file) + "\n")
+        input_text = instructions or self._prompt_name(zbudget_file, work_dir)
 
         # Run the zbudget processor
         run_started = datetime.now().timestamp()

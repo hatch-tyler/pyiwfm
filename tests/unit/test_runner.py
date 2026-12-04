@@ -1106,3 +1106,13 @@ def test_non_utf8_screen_output_does_not_fail_the_run(tmp_path: Path, monkeypatc
     rc, stdout, _stderr, _elapsed = IWFMRunner()._run_executable(exe, "\n", tmp_path)
     assert rc == 0
     assert "IWFM" in stdout
+
+
+def test_prompt_name_avoids_slashes(tmp_path):
+    """IWFM reads the main file name list-directed, where '/' ends the
+    value: a file in the working directory is sent by its bare name."""
+    main = tmp_path / "Simulation" / "Simulation_MAIN.IN"
+    main.parent.mkdir()
+    main.write_text("")
+    assert IWFMRunner._prompt_name(main, main.parent) == "Simulation_MAIN.IN\n"
+    assert IWFMRunner._prompt_name(main, tmp_path) == str(main) + "\n"

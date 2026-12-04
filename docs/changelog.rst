@@ -339,6 +339,12 @@ Added
 Fixed
 ~~~~~
 
+- **IWFMRunner answers IWFM's file prompt with a bare name**: IWFM reads the
+  main (or budget) file name list-directed, where ``/`` ends the value, so an
+  absolute Unix path came back blank and every run failed on Linux. A file in
+  the working directory is now sent by its name alone. Benchmark timeouts can
+  be stretched with ``IWFM_BENCHMARK_TIMEOUT_SCALE`` (debug/coverage builds).
+
 - **Models written on Linux could not be read by IWFM.** File names were
   written with the OS separator (``ModelWriteConfig.get_relative_path``,
   ``format_iwfm_path``, the ``iwfm_path`` template filter,
