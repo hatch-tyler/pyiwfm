@@ -9,6 +9,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 ------------
 
+[2.0.0b1] - 2026-12-03
+----------------------
+
 Added
 ~~~~~
 
@@ -702,6 +705,11 @@ Fixed
 Changed
 ~~~~~~~
 
+- **Caches go to a ``pyiwfm_cache/`` folder** under the results directory
+  (``model_cache.db``, ``*.head_cache.hdf``, ``*.hydrograph_cache.hdf``,
+  ``*_area_cache.hdf``) instead of next to the source files. Override with
+  ``--cache-dir`` or ``PYIWFM_CACHE_DIR``; caches in the old place are
+  moved on first launch; ``pyiwfm cache clear`` removes them.
 - **File names written on Linux are read back.**
 
   - Official IWFM ends a value at the first ``/``, and the fork (and

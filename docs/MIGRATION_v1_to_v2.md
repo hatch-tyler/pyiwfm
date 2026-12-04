@@ -12,7 +12,7 @@ v2.0. See `docs/V2_ROADMAP.md` in the source tree for the design rationale.
   ([§ 10](#10-io-restructure--format-primitive-subpackages))** — 84
   flat modules collapse into 13 cohesive subpackages (4
   format-primitive: `ascii/`, `binary/`, `hdf5/`, `dss/`; and 9
-  domain: `groundwater/`, `streams/`, `timeseries/`, `budget/`,
+  domain (2.0.0b1 adds a new `transport/` subpackage, no renames): `groundwater/`, `streams/`, `timeseries/`, `budget/`,
   `rootzone/`, `preprocessor/`, `simulation/`, `lakes/`,
   `small_watershed/`, `unsaturated_zone/`). Most callers use
   `from pyiwfm.io import X` and are **unaffected** because the package
@@ -36,8 +36,8 @@ v2.0. See `docs/V2_ROADMAP.md` in the source tree for the design rationale.
 ## Try v2 today
 
 ```bash
-# Install the latest v2 alpha (pip won't pick this up by default)
-pip install --pre 'pyiwfm>=2.0.0a1,<3'
+# Install the latest v2 pre-release (pip won't pick this up by default)
+pip install --pre 'pyiwfm>=2.0.0b1,<3'
 
 # Run your existing v1 code
 python your_script.py
@@ -51,6 +51,41 @@ submodule importers in
 [§ 10 (io restructure)](#10-io-restructure--format-primitive-subpackages);
 that section's path-mapping tables tell you what each old path moved
 to.
+
+## Changes since 2.0.0a1
+
+2.0.0b1 renames nothing and removes no public API; the new arguments
+(`base_dir=` on the pumping, groundwater main and root zone v4.x writers)
+are optional. These behaviour changes can still affect code written
+against 2.0.0a1 or v1.x (details in the changelog):
+
+- **Budget times** from `BudgetReader` / `ZBudgetReader`
+  (`get_values`, `get_dataframe` and everything built on them) were
+  shifted by the computer's UTC offset (8 hours in California). They are
+  now correct; drop any compensation you added.
+- **Cache location.** The viewer and lazy loaders write their caches
+  (`model_cache.db`, `*.head_cache.hdf`, `*.hydrograph_cache.hdf`,
+  `*_area_cache.hdf`) to a `pyiwfm_cache/` folder under the results
+  directory instead of next to the source files. Override with
+  `--cache-dir` or `PYIWFM_CACHE_DIR`; legacy caches are moved on first
+  launch; `pyiwfm cache clear` removes them.
+- **Saving a model read from files** (`save_complete_model`) copies each
+  unchanged component's source files verbatim, with the data files they
+  name, and regenerates only components marked dirty
+  (`model.mark_dirty`). Root-zone sub-files keep their source names, and
+  no saved file refers back to the source model.
+- **`IWFMRunner`** results fail when IWFM's messages file has a
+  `* FATAL:` block (official IWFM exits 0 even then), and IWFM's file
+  prompt is answered with the bare file name of a file in the working
+  directory.
+- **Writers follow IWFM's file formats** where they previously wrote
+  files IWFM could not read or read differently (well specs, general-head
+  BCs, subsidence, stream bed parameters per version, boundary
+  conditions, stream inflows as rates per day). Files written by 2.0.0a1
+  are worth regenerating.
+- **New:** `pyiwfm.io.transport` (IWFM 2026 solute transport and
+  particle tracking), root zone, subsidence and stream inflows built in
+  Python, and IWFM 2026.0.1848 Simulation main files (slot 13).
 
 ## Implementation status
 
@@ -1469,7 +1504,7 @@ Run through this list when bumping your project's pinned `pyiwfm`
 version from `<2` to `>=2,<3`:
 
 - [ ] Read [§ TL;DR](#tldr) and [§ Implementation status](#implementation-status)
-- [ ] Pin to `pyiwfm>=2.0.0a1,<3` in your test environment
+- [ ] Pin to `pyiwfm>=2.0.0b1,<3` in your test environment
 - [ ] Run your full test suite under v2 alpha; the failures will be
       `ImportError`s pointing at one of the renamed paths in
       [§ 1](#1-headhydrograph-cluster-consolidation) or

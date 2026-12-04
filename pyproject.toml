@@ -14,7 +14,7 @@ authors = [
 ]
 keywords = ["iwfm", "hydrology", "groundwater", "water-resources", "modeling"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: GNU General Public License v2 (GPLv2)",
     "Operating System :: OS Independent",
@@ -224,4 +224,3 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["pyiwfm"]
-
