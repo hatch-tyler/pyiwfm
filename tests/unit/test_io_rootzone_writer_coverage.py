@@ -348,6 +348,7 @@ class TestWriteAllSubComponents:
     def model_with_all_configs(self):
         """Model with rootzone where all four land-use configs are non-None."""
         model = MagicMock()
+        model.source_files = {}  # built in Python
 
         elem1 = MagicMock()
         elem1.id = 1

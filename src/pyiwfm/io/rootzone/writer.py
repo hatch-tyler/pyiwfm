@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,15 @@ if TYPE_CHECKING:
     from pyiwfm.core.model import IWFMModel
 
 logger = logging.getLogger(__name__)
+
+
+# model.source_files key of each land-use sub-file
+_SOURCE_KEYS = {
+    "nonponded": "rootzone_nonponded",
+    "ponded": "rootzone_ponded",
+    "urban": "rootzone_urban",
+    "native_riparian": "rootzone_native",
+}
 
 
 @dataclass
@@ -276,12 +286,86 @@ class RootZoneComponentWriter(TemplateWriter):
                     results["native_riparian_area"] = area_path
                     # relative to the Simulation folder: the model stays portable
                     cfg.area_data_file = Path(os.path.relpath(area_path, base))
-                path = rz_dir / name
+                source_path = self._source_named_path(key)
+                if source_path is not None:
+                    # Read from IWFM files: the sub-file keeps its source name,
+                    # and the data files it names are copied into this model
+                    # (budget outputs are only renamed into it)
+                    cfg = self._relocate_data_files(cfg)
+                    src_sub = Path(str(self.model.source_files[_SOURCE_KEYS[key]]))
+                    if not self._rootzone_edited() and src_sub.is_file():
+                        # unchanged: the source file verbatim
+                        source_path.parent.mkdir(parents=True, exist_ok=True)
+                        if src_sub.resolve() != source_path.resolve():
+                            shutil.copy2(src_sub, source_path)
+                        results[key] = source_path
+                        continue
+                path = source_path or rz_dir / name
+                path.parent.mkdir(parents=True, exist_ok=True)
                 writer_cls().write(cfg, path, base_dir=base)
                 results[key] = path
             except Exception as e:  # keep writing the rest of the model
                 logger.warning(f"Root zone sub-file {name} not written: {e}")
         return results
+
+    def _rootzone_edited(self) -> bool:
+        return "rootzone" in getattr(self.model, "_dirty", set())
+
+    def _source_sim_dir(self) -> Path | None:
+        """Simulation folder of the source model (IWFM resolves the root zone
+        file names from it); None for a model built in Python."""
+        if self.model.source_files.get("rootzone_main") is None:
+            return None
+        sim_main = self.model.source_files.get("simulation_main")
+        if sim_main is not None:
+            return Path(str(sim_main)).parent
+        return Path(str(self.model.source_files["rootzone_main"])).parent.parent
+
+    def _relocate_data_files(self, cfg: Any) -> Any:
+        """A copy of a sub-file config naming files of this model: each file
+        the source names (relative to its Simulation folder) is copied to the
+        same place here; budget outputs are renamed only. Files outside the
+        source model's folder (another drive, an absolute path) stay."""
+        import dataclasses
+
+        source_sim_dir = self._source_sim_dir()
+        if source_sim_dir is None or not dataclasses.is_dataclass(cfg) or isinstance(cfg, type):
+            return cfg
+        cfg = dataclasses.replace(cfg)
+        model_root = source_sim_dir.parent.resolve()
+        for f in dataclasses.fields(cfg):
+            value = getattr(cfg, f.name)
+            if not isinstance(value, Path):
+                continue
+            src = Path(os.path.normpath(value if value.is_absolute() else source_sim_dir / value))
+            if not src.resolve().is_relative_to(model_root):
+                continue
+            target = Path(
+                os.path.normpath(self.config.output_dir / os.path.relpath(src, source_sim_dir))
+            )
+            if "budget" not in f.name and src.is_file() and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, target)
+            setattr(cfg, f.name, target)
+        return cfg
+
+    def _source_named_path(self, key: str) -> Path | None:
+        """Where a sub-file of a model read from IWFM files goes: the path
+        the source model gives it, relative to the Simulation folder (so the
+        main file keeps the source names). None for a model built in Python
+        or a sub-file outside the source Simulation folder."""
+        src_path = self.model.source_files.get(_SOURCE_KEYS[key])
+        source_sim_dir = self._source_sim_dir()
+        if src_path is None or source_sim_dir is None:
+            return None
+        try:
+            rel = os.path.relpath(str(src_path), str(source_sim_dir))
+        except ValueError:  # another drive
+            return None
+        rel = rel.replace("\\", "/")
+        if rel.startswith("..") or os.path.isabs(rel):
+            return None
+        return self.config.output_dir / rel
 
     def write_main(self, written: dict[str, Path] | None = None) -> Path:
         """

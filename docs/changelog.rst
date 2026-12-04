@@ -376,11 +376,30 @@ Fixed
     maximum-elevation file that was never written). Lake initial
     conditions are now read (they were never parsed) and written at full
     precision (1 decimal before).
-  - Root zone: the main file named the source model's sub-file paths, not
-    the sub-files pyiwfm wrote; the generic moisture and ag water demand
-    files and the area scaling output were written blank (the ag demand
-    file was copied over the surface flow destinations file). Each is now
-    copied and named.
+  - Root zone: the land-use sub-files (non-ponded, ponded, urban,
+    native/riparian) keep the source model's names. An unchanged root zone
+    gets them copied verbatim; an edited one gets them regenerated. Either
+    way the data files they name (areas, root depth fractions, population,
+    ...) are copied into the saved model. Regenerated sub-files used to name
+    those files, and their budget outputs, by absolute path inside the
+    source model, so running a saved copy wrote into the source model's
+    Results folder. The generic moisture and ag water demand files and the
+    area scaling output were written blank (the ag demand file was copied
+    over the surface flow destinations file); each is now copied and named.
+  - Small watersheds: the budget and final results outputs were named by
+    absolute path inside the source model; they are now relative to the
+    Simulation folder.
+  - New test ``test_saved_sample_matches``: the sample saved unchanged runs
+    and matches. Neither it nor the regenerated model may name the source
+    model's folder in any input file.
+- **fast-exp-kunsat (IWFM bug) is much larger for van Genuchten soils**:
+  IWFM's FEXP makes Campbell's conductivity up to 6% high, but in van
+  Genuchten's ``1 - (1 - r^(1/m))^m`` the cancellation amplifies it:
+  conductivity is ~40% low up to field capacity (sample soil: x0.56-0.59 at
+  moisture 0.05-0.20, x0.71 at 0.30). Found by the IWFM fork (exact EXP).
+  New benchmark ``test_unsaturated_conductivity_is_van_genuchten`` (strict
+  xfail on 2026.0.1848: steady moisture 0.293 instead of 0.277) and
+  ``analytical.van_genuchten_conductivity`` / ``van_genuchten_moisture``.
 - **Small watersheds**: a watershed built in Python is named in the
   Simulation main file. Curve numbers were multiplied by FACTCN on reading
   and divided on writing (FACTCN scales IWFM's retention, not the curve

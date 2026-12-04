@@ -68,12 +68,24 @@ class TestBudgetsFromIWFM:
 # ---------------------------------------------------------------------------
 
 
-def test_regenerated_sample_matches(
-    short_sample: Path, short_flow_run: Path, iwfm_executables, tmp_path: Path
+_ALL_COMPONENTS = (
+    "groundwater",
+    "aquifer_params",
+    "streams",
+    "lakes",
+    "rootzone",
+    "small_watersheds",
+    "unsaturated_zone",
+)
+
+
+def _save_run_compare(
+    short_sample: Path, short_flow_run: Path, iwfm_executables, out: Path, dirty: tuple[str, ...]
 ) -> None:  # noqa: ANN001
-    """Load the 2-year sample, mark every component changed so pyiwfm writes
-    each from the loaded data (not copies of DWR's files), run IWFM: every
-    budget matches the original run (to the files' precision)."""
+    """Load the 2-year sample, mark *dirty* components changed, save to
+    *out*, run IWFM and compare every budget with the original run. No input
+    file of the saved model may name the source model's folder (a saved copy
+    must not read from it or write its outputs there)."""
     from pyiwfm.core.model import IWFMModel
     from pyiwfm.io import save_complete_model
     from tests.integration.iwfm_run_helpers import runner_for
@@ -82,18 +94,18 @@ def test_regenerated_sample_matches(
         simulation_file=short_sample / "Simulation" / "Simulation_Monthly_MAIN.IN",
         preprocessor_file=short_sample / "Preprocessor" / "PreProcessor_MAIN.IN",
     )
-    for comp in (
-        "groundwater",
-        "aquifer_params",
-        "streams",
-        "lakes",
-        "rootzone",
-        "small_watersheds",
-        "unsaturated_zone",
-    ):
+    for comp in dirty:
         model.mark_dirty(comp)
-    out = tmp_path / "Regenerated"
     save_complete_model(model, out)
+    source = str(short_sample.resolve()).lower()
+    naming_source = [
+        str(f.relative_to(out))
+        for f in out.rglob("*")
+        if f.is_file()
+        and f.suffix.lower() in (".dat", ".in")
+        and source in f.read_text(encoding="latin-1").lower()
+    ]
+    assert not naming_source, naming_source
     runner = runner_for(iwfm_executables)
     pp = runner.run_preprocessor(out / "Preprocessor" / "Preprocessor.in")
     assert pp.success, pp.errors[:5]
@@ -104,6 +116,25 @@ def test_regenerated_sample_matches(
     )
     assert set(diffs) >= {"gw", "stream", "rootzone", "lake", "unsaturated"}
     assert max(diffs.values()) < 1e-5, diffs
+
+
+def test_regenerated_sample_matches(
+    short_sample: Path, short_flow_run: Path, iwfm_executables, tmp_path: Path
+) -> None:  # noqa: ANN001
+    """Every component marked changed, so pyiwfm writes each from the loaded
+    data (not copies of DWR's files): every budget matches the original run
+    (to the files' precision)."""
+    _save_run_compare(
+        short_sample, short_flow_run, iwfm_executables, tmp_path / "Regenerated", _ALL_COMPONENTS
+    )
+
+
+def test_saved_sample_matches(
+    short_sample: Path, short_flow_run: Path, iwfm_executables, tmp_path: Path
+) -> None:  # noqa: ANN001
+    """The sample saved unchanged (source files copied where pyiwfm keeps
+    them, with the data files they name) runs and matches the original."""
+    _save_run_compare(short_sample, short_flow_run, iwfm_executables, tmp_path / "Saved", ())
 
 
 # ---------------------------------------------------------------------------

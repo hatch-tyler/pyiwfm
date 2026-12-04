@@ -2222,6 +2222,7 @@ class NativeRootZoneCase:
     field_capacity: float = 0.20
     porosity: float = 0.45
     pore_size_index: float = 0.6
+    kunsat_method: int = 1  # 1 Campbell, 2 van Genuchten (root and unsaturated zone)
     k_sat: float = 1.0e-6  # ft/day
     root_depth: float = 3.0  # ft
     precip: tuple[float, ...] = (0.0, 0.25, 0.0)  # ft/day, daily records
@@ -2291,7 +2292,7 @@ def build_native_rootzone_model(case: NativeRootZoneCase) -> IWFMModel:
             wilting_point=case.wilting_point,
             saturated_kv=case.k_sat,
             lambda_param=case.pore_size_index,
-            kunsat_method=1,  # Campbell
+            kunsat_method=case.kunsat_method,
         )
     rz.native_riparian_config = NativeRiparianConfigV4x(
         native_root_depth=case.root_depth,
@@ -2335,7 +2336,7 @@ def build_native_rootzone_model(case: NativeRootZoneCase) -> IWFMModel:
                             total_porosity=case.porosity,
                             lambda_param=case.pore_size_index,
                             hyd_cond=case.uz_k_sat,
-                            kunsat_method=1,
+                            kunsat_method=case.kunsat_method,
                         )
                         for _ in range(case.uz_layers)
                     ],

@@ -9,6 +9,7 @@ and aquifer parameters for all watershed units.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -121,6 +122,21 @@ class SmallWatershedComponentWriter(TemplateWriter):
         logger.info(f"Wrote {len(results)} small watershed files")
         return results
 
+    def _output_name(self, path: str | Path) -> str:
+        """An output file as the source model names it, relative to its
+        Simulation folder: the reader resolves it to an absolute path in the
+        source model, which a saved copy must not write into."""
+        from pyiwfm.io.ascii.writer import to_iwfm_path
+
+        p = Path(str(path))
+        sim_main = self.model.source_files.get("simulation_main")
+        if not p.is_absolute() or sim_main is None:
+            return str(path)
+        try:
+            return to_iwfm_path(os.path.relpath(p, Path(str(sim_main)).parent))
+        except ValueError:  # another drive
+            return str(path)
+
     def write_main(self) -> Path:
         """Write the main small watershed control file.
 
@@ -223,9 +239,9 @@ class SmallWatershedComponentWriter(TemplateWriter):
         final_results_file = self.config.final_results_file
         if sw is not None:
             if sw.budget_output_file:
-                budget_file = sw.budget_output_file
+                budget_file = self._output_name(sw.budget_output_file)
             if sw.final_results_file:
-                final_results_file = sw.final_results_file
+                final_results_file = self._output_name(sw.final_results_file)
 
         context = {
             "version": self.config.version,

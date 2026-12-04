@@ -56,6 +56,7 @@ solution checks all three, and IWFM itself.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 from datetime import timedelta
@@ -93,6 +94,7 @@ from tests.integration.analytical import (
     thiem_drawdown,
     two_aquifer_drawdown,
     two_aquifer_drawdown_volume,
+    van_genuchten_moisture,
 )
 from tests.integration.benchmark_models import (
     CaptureZoneCase,
@@ -163,7 +165,7 @@ KNOWN_IWFM_BUGS = {
         "nodal GW velocities (ComputeVelocity in Class_GWZBudget.f90) are twice "
         "the Darcy flux at interior nodes of a regular quad mesh (both faces on "
         "either side of a node add the full flux), and equal to it at boundary "
-        "nodes; transport and the velocity outputs use them"
+        "nodes; transport and the velocity outputs use them; fixed in the fork (7a4c622)"
     ),
     "outflow-storage-cap": (
         "a specified-flow outflow (and pumping) at a node is capped at the node's "
@@ -171,20 +173,22 @@ KNOWN_IWFM_BUGS = {
         "AppPumping ComputeRHS), every time step, even in a confined, full layer "
         "fed by its neighbours; the cap is a volume compared with a rate per time "
         "step, so the delivered rate falls with longer steps (a daily step on a "
-        "100 ft mesh delivers 100,000 of 1,000,000 cu.ft/day), silently for BCs"
+        "100 ft mesh delivers 100,000 of 1,000,000 cu.ft/day), silently for BCs; fixed in the fork (7a4c622)"
     ),
     "ts-flow-bc-first-step": (
         "a time-series specified flow is read once at start-up (Class_TSBCDataFile "
         "New) and set on the BCs; Simulation then converts all specified flows "
         "from the BC file's time unit to the time step (AppBC ConvertTimeUnit), so "
         "the first step's value is converted twice (1/24 of it with TUNIT 1DAY "
-        "and hourly steps); later records are read after the conversion"
+        "and hourly steps); later records are read after the conversion; fixed in the fork (7a4c622)"
     ),
     "fast-exp-kunsat": (
-        "the unsaturated hydraulic conductivity (Campbell and van Genuchten, root "
-        "zone and unsaturated zone; UnsatZoneOps Kunsat_*) raises to a power with "
-        "FEXP, a bit-level exp approximation (Schraudolph 1999) that is never low "
-        "and up to 6.1% high: percolation is up to ~6% too high for a moisture"
+        "the unsaturated hydraulic conductivity (root zone and unsaturated zone; "
+        "UnsatZoneOps Kunsat_*) raises to powers with FEXP, a bit-level exp "
+        "approximation (Schraudolph 1999) that is never low and up to 6.1% high: "
+        "Campbell's K is up to 6% high, but van Genuchten's 1 - F2^m cancels and "
+        "amplifies it, K ~40% low for moistures up to field capacity (sample soil: "
+        "K x0.56-0.59 at 0.05-0.20, x0.71 at 0.30, x1.07 near saturation); fixed in the fork (7a4c622)"
     ),
     "stream-v50-slope": (
         "stream v5.0 divides the bed drop between two nodes by half their "
@@ -195,7 +199,7 @@ KNOWN_IWFM_BUGS = {
         "v5.0 subsidence thins the representative interbed by the compaction of "
         "all NEQ interbeds (InterbedThick = InterbedThick_P - Subsidence, "
         "Subsidence already multiplied by NEQ in UpdateSubsidence), so with "
-        "NEQ > 1 the interbed loses thickness NEQ times too fast"
+        "NEQ > 1 the interbed loses thickness NEQ times too fast; fixed in the fork (918a192)"
     ),
 }
 
@@ -1583,6 +1587,35 @@ def test_unsaturated_conductivity_is_campbell(uz_run) -> None:  # noqa: ANN001
     ]
     exact = campbell_moisture(UZ_Q2, 1.0, 0.45, 0.6)
     np.testing.assert_allclose(np.array(rows), exact, atol=2e-4)
+
+
+VG_DAYS = 1500
+
+
+@pytest.fixture(scope="module")
+def vg_run(tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    """The root zone and unsaturated zone of ``uz_run`` with van Genuchten
+    conductivity, started at the exact steady moisture for rain of UZ_Q2."""
+    theta = van_genuchten_moisture(UZ_Q2, **UZ_SOIL)
+    case = dataclasses.replace(_uz_case(theta, VG_DAYS), kunsat_method=2)
+    model_dir = tmp_path_factory.mktemp("uz_vg") / "UnsatZoneVG"
+    outflow = _uz_outflow(case, model_dir, benchmark_executables)
+    return theta, model_dir, outflow
+
+
+@known_iwfm_bug("fast-exp-kunsat")
+def test_unsaturated_conductivity_is_van_genuchten(vg_run) -> None:  # noqa: ANN001
+    """At van Genuchten's moisture for a flux q, the column drains q and
+    keeps that moisture (IWFM 2026.0.1848's K is ~30% low there: water piles
+    up until the moisture of the approximate K)."""
+    theta, model_dir, outflow = vg_run
+    rows = [
+        [float(v) for v in ln.split()[1:]]
+        for ln in (model_dir / "Results" / "FinalUZ.out").read_text().splitlines()
+        if ln.strip() and not ln.startswith("C")
+    ]
+    np.testing.assert_allclose(np.array(rows), theta, atol=2e-4)
+    assert outflow[-1] == pytest.approx(UZ_Q2, rel=1e-4)
 
 
 # --- Terzaghi consolidation of a delay interbed --------------------------------

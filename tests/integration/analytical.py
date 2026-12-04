@@ -787,3 +787,39 @@ def campbell_moisture(
         else:
             hi = mid
     return 0.5 * (lo + hi)
+
+
+def van_genuchten_conductivity(
+    moisture: float, k_sat: float, porosity: float, pore_size_index: float, fast: bool = False
+) -> float:
+    """van Genuchten-Mualem unsaturated conductivity as IWFM defines it
+    (``m = lambda / (lambda + 1)``, residual moisture 0):
+    ``K (theta/n)^0.5 (1 - (1 - (theta/n)^(1/m))^m)^2``. ``fast=True``: as
+    IWFM 2026.0.1848 computes it, both powers through :func:`iwfm_fast_exp`;
+    the cancellation in ``1 - F2^m`` turns its few percent into ~40% low
+    conductivity in the field-capacity range."""
+    if moisture <= 0.0:
+        return 0.0
+    if moisture >= porosity:
+        return k_sat
+    exp = iwfm_fast_exp if fast else math.exp
+    m = pore_size_index / (pore_size_index + 1.0)
+    ratio = moisture / porosity
+    f2 = 1.0 - exp(math.log(ratio) / m)
+    f1 = 1.0 - exp(m * math.log(f2))
+    return k_sat * math.sqrt(ratio) * f1 * f1
+
+
+def van_genuchten_moisture(
+    flux: float, k_sat: float, porosity: float, pore_size_index: float, fast: bool = False
+) -> float:
+    """Moisture at which :func:`van_genuchten_conductivity` equals *flux*
+    (the steady moisture of a deep vadose zone draining *flux*)."""
+    lo, hi = 0.0, porosity
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if van_genuchten_conductivity(mid, k_sat, porosity, pore_size_index, fast=fast) < flux:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
