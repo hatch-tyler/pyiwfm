@@ -69,6 +69,7 @@ from pyiwfm.io.budget.reader import BudgetReader
 from pyiwfm.io.hydrograph_reader import IWFMHydrographReader
 from pyiwfm.io.model_writer import write_model
 from pyiwfm.io.timeseries.lazy import LazyNodalLoader, TimeSeriesCache
+from pyiwfm.io.transport.config import AquiferPropertyData
 from pyiwfm.io.transport.results import read_concentrations, read_particle_paths
 from pyiwfm.runner.runner import find_iwfm_executables
 from tests.integration.analytical import (
@@ -1337,6 +1338,25 @@ def test_transport_matches_advection_dispersion(transport_run) -> None:  # noqa:
         err_ob = prof[ok] / c0 - ogata_banks(xc[ok], t, v, d)
         assert float(np.sqrt(np.mean(err_ob**2))) > 1.5 * rms, f"t={t} d: not distinguished"
     assert not failures, "off the advection-dispersion solution:\n" + "\n".join(failures)
+
+
+def test_transport_node_tables_read_as_written(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """Option-2 (per node) tables: IWFM 2026.0.1848 reads two values per
+    layer-2..NL row and ignores the first, the fork one value per row;
+    pyiwfm writes the value twice, so both read layer 2 as written."""
+    case = TransportCase(days=20, output_every=10)
+    model_dir = tmp_path / "Transport1D"
+    model = build_transport_model(case, model_dir)
+    assert model.transport is not None and model.transport.solute is not None
+    model.transport.solute.initial_concentration = AquiferPropertyData(
+        option=2, node_values={nid: [0.0, 5.0] for nid in model.mesh.nodes}
+    )
+    result = write_model(model, model_dir)
+    assert not result.errors, result.errors
+    run_model(model_dir, benchmark_executables)
+    layer2 = read_concentrations(model_dir / "Results" / "SoluteConc.out").grid(0)[1]
+    assert np.nanmin(layer2) == pytest.approx(5.0)
+    assert np.nanmax(layer2) == pytest.approx(5.0)
 
 
 @known_iwfm_bug("nodal-velocity")

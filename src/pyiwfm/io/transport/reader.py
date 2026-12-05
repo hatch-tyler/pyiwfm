@@ -209,30 +209,45 @@ def _read_property_table(
             f"{r.path.name}: node IDs and the number of layers are needed to read "
             f"{label} (option 2)"
         )
+    # Layers 2..NL: IWFM 2026.0.1848 reads two values per row and ignores the
+    # first; the IWFM fork (from ac66ffa, as the template shows) reads one
+    # value per row. A one-value row is read as the fork reads it, a longer
+    # one as IWFM 2026.0.1848 does; "value value" rows read the same in both.
     known = set(ctx.node_ids)
-    warned_short = warned_long = False
+    warned_short = warned_long = warned_differ = False
     for _ in range(len(ctx.node_ids)):
         vals: list[float] = []
         node_id = -1
         for k in range(n_layers):
             ntok = _peek_record_tokens(r)
-            if ntok is not None and ntok != 2:
-                if ntok < 2 and k > 0 and not warned_short:
+            if k > 0 and ntok == 1:
+                if not warned_short:
                     warned_short = True
                     ctx.warn(
-                        f"{r.path.name} line {r.line_number + 1}: {label} row for layer "
-                        f"{k + 1} has {ntok} value; IWFM reads 2 values per layer row (a "
-                        "dummy then the value), so it takes the next line's first value "
-                        "and every following node shifts"
+                        f"{r.path.name} line {r.line_number + 1}: {label} rows for layers "
+                        "2..NL have one value (the IWFM fork's layout); IWFM 2026.0.1848 "
+                        "reads 2 values per layer row, so it takes the next line's first "
+                        "value and every following node shifts"
                     )
-                elif ntok > 2 and not warned_long:
-                    warned_long = True
-                    ctx.warn(
-                        f"{r.path.name} line {r.line_number + 1}: {label} row has {ntok} "
-                        "values; IWFM reads only the first 2 per layer and ignores the rest "
-                        "of the line (layers 2..NL need their own 'dummy value' rows)"
-                    )
+                (value,) = r.read_values(1, f"{label} (layer {k + 1})")
+                vals.append(parse_real(value))
+                continue
+            if ntok is not None and ntok > 2 and not warned_long:
+                warned_long = True
+                ctx.warn(
+                    f"{r.path.name} line {r.line_number + 1}: {label} row has {ntok} "
+                    "values; IWFM reads only the first 2 per layer and ignores the rest "
+                    "of the line (layers 2..NL need their own rows)"
+                )
             first, value = r.read_values(2, f"{label} (layer {k + 1})")
+            if k > 0 and parse_real(first) != parse_real(value) and not warned_differ:
+                warned_differ = True
+                ctx.warn(
+                    f"{r.path.name} line {r.line_number}: {label} row for layer {k + 1} "
+                    f"is '{first} {value}'; IWFM 2026.0.1848 reads {value}, the IWFM fork "
+                    f"reads {first} (it takes one value per row for layers 2..NL; give the "
+                    "value twice for both)"
+                )
             if k == 0:
                 node_id = int(parse_real(first))
                 if node_id not in known:
@@ -340,9 +355,10 @@ def read_lagrangian_solute(path: Path, ctx: _Ctx) -> LagrangianSoluteConfig:
         raise FileFormatError(f"{path.name}: DY is not defined!", line_number=r.line_number)
     if cfg.dx != cfg.dy:
         ctx.warn(
-            f"{path.name}: DX ({cfg.dx}) differs from DY ({cfg.dy}). IWFM counts grid "
-            "columns with DY and rows with DX (NX = (Xur-Xll)/DY, NY = (Yur-Yll)/DX) but "
-            "spaces them by DX and DY, so the grid over- or under-runs the domain"
+            f"{path.name}: DX ({cfg.dx}) differs from DY ({cfg.dy}). IWFM 2026.0.1848 counts "
+            "grid columns with DY and rows with DX (NX = (Xur-Xll)/DY, NY = (Yur-Yll)/DX) but "
+            "spaces them by DX and DY, so the grid over- or under-runs the domain (fixed "
+            "in the IWFM fork)"
         )
     cfg.lower_left = _read_point(r, "X_LWRLFT Y_LWRLFT Z_LWRLFT")
     cfg.upper_right = _read_point(r, "X_UPRRGT Y_UPRRGT Z_UPRRGT")
@@ -578,11 +594,15 @@ def read_common_data(path: Path, ctx: _Ctx) -> CommonDataConfig:
             "factor is less than zero!')",
             line_number=r.line_number,
         )
-    if cfg.head_factor not in (1.0,):
+    if cfg.head_factor == 0:
+        ctx.warn(f"{path.name}: FACTHD = 0; the IWFM fork stops ('must be greater than zero')")
+    elif cfg.head_factor != 1.0:
         ctx.warn(
-            f"{path.name}: FACTHD = {cfg.head_factor}. IWFM does not scale heads with it; it "
-            "only divides the 100 ft/day velocity cap by it (the template's '2 = meters' "
-            "therefore halves the cap, where a metre model needs 3.2808)"
+            f"{path.name}: FACTHD = {cfg.head_factor}. IWFM 2026.0.1848 does not scale heads "
+            "with it; it only divides the 100 ft/day velocity cap by it (the template's "
+            "'2 = meters' therefore halves the cap, where a metre model needs 3.2808). The "
+            "IWFM fork multiplies the saved heads by it (a conversion factor); 1.0 reads "
+            "the same in both"
         )
     return cfg
 

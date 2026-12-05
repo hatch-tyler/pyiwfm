@@ -161,9 +161,12 @@ class CommonDataConfig:
     velocity_file: Path | None = None  # VELFL (COUPLOPT != 1)
     velocity_factor: float = 1.0  # FACTVEL
     head_file: Path | None = None  # HEADFL
-    # FACTHD: IWFM uses it only as the length factor of the 100 ft/day
-    # velocity cap (cap = 100 * time conversion / FACTHD); heads are not
-    # scaled.  The template's "2 = meters" therefore divides by 2.
+    # FACTHD: IWFM 2026.0.1848 uses it only as the length factor of the
+    # 100 ft/day velocity cap (cap = 100 * time conversion / FACTHD); heads
+    # are not scaled, and the template's "2 = meters" divides by 2.  The IWFM
+    # fork (from ac66ffa) multiplies the saved heads by it (a conversion
+    # factor like FACTVEL) and takes their unit from the head file's
+    # "(UNIT=...)" header; FACTHD <= 0 is fatal there.  1.0 reads the same in both.
     head_factor: float = 1.0
     porosity: AquiferPropertyData | None = None
 

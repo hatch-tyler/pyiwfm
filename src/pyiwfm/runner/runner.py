@@ -226,13 +226,17 @@ class IWFMRunner:
 
         IWFM reads the name list-directed (``READ (*,*)``), where a ``/``
         ends the value: an absolute Unix path (or a Windows path with
-        forward slashes) comes back blank. A file in the working directory
-        is therefore given by its bare name; any other by its full path.
+        forward slashes) comes back blank, and the IWFM fork refuses a name
+        that starts with ``/``. A file in the working directory is therefore
+        given by its bare name, any other by its path relative to the working
+        directory (``\\`` separators on Windows), or by its full path when
+        there is none (another Windows drive).
         """
         try:
             if path.parent.resolve() == Path(work_dir).resolve():
                 return path.name + "\n"
-        except OSError:
+            return os.path.relpath(path.resolve(), Path(work_dir).resolve()) + "\n"
+        except (OSError, ValueError):
             pass
         return str(path) + "\n"
 

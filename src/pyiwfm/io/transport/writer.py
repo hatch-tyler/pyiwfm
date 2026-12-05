@@ -6,8 +6,10 @@ intended:
 * file names are written relative to the Simulation main file directory
   with ``\\`` separators (upstream IWFM cuts names at the first ``/``),
   indented so a drive letter is never in column 1 (``C`` = comment);
-* option-2 property tables write layers 2..NL as ``ID value`` rows:
-  IWFM reads two values per layer row and ignores the first one;
+* option-2 property tables write layers 2..NL as ``value value`` rows:
+  IWFM 2026.0.1848 reads two values per layer row and ignores the first,
+  the IWFM fork (from ac66ffa, as the template shows) reads one value per
+  row, so the value twice reads the same in both;
 * source rows keep every token within IWFM's 16-character token limit.
 """
 
@@ -93,12 +95,11 @@ def _write_property_table(
         for k, v in enumerate(data.layer_values, start=1):
             f.write(f"     {k:<8} {_num(v)}\n")
     elif data.option == 2:
-        f.write(
-            f"C   ID   {label}   (one row per layer; IWFM ignores the ID on layer 2..NL rows)\n"
-        )
+        f.write(f"C   ID   {label}   (one row per layer; layers 2..NL give the value twice)\n")
         for nid in sorted(data.node_values):
-            for v in data.node_values[nid]:
-                f.write(f"     {nid:<8} {_num(v)}\n")
+            for k, v in enumerate(data.node_values[nid]):
+                first = str(nid) if k == 0 else _num(v)
+                f.write(f"     {first:<8} {_num(v)}\n")
 
 
 def _point(f: TextIO, p: Point3D, desc: str) -> None:

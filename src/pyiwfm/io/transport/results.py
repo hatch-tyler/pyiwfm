@@ -14,9 +14,10 @@ Layout notes (``Package_LagrangianSoluteTransport.f90``):
 * Columns run layer (outer), ix, iy (inner).  The header label field is 17
   characters wide and the data time stamp 16, so header and data columns
   are offset by one character; both are parsed by whitespace here.
-* Grid counts use DX and DY swapped: ``NX = nint((Xur-Xll)/DY)``,
-  ``NY = nint((Yur-Yll)/DX)``; points are at ``Xll + ix*DX`` and
-  ``Yur - iy*DY``.
+* IWFM 2026.0.1848 counts the grid with DX and DY swapped:
+  ``NX = nint((Xur-Xll)/DY)``, ``NY = nint((Yur-Yll)/DX)``; points are at
+  ``Xll + ix*DX`` and ``Yur - iy*DY``.  The IWFM fork (from ac66ffa) counts
+  with DX for x and DY for y (:func:`intended_grid_counts`).
 """
 
 from __future__ import annotations
@@ -71,18 +72,19 @@ class LagrangianGrid:
 
 
 def lagrangian_grid(cfg: LagrangianSoluteConfig) -> LagrangianGrid:
-    """Grid points as ``Package_LagrangianSoluteTransport`` computes them.
+    """Grid points as IWFM 2026.0.1848's ``Package_LagrangianSoluteTransport``
+    computes them.
 
-    Reproduces IWFM's DX/DY swap in the counts; :func:`intended_grid_counts`
-    gives the counts it was meant to use.
+    Reproduces its DX/DY swap in the counts; :func:`intended_grid_counts`
+    gives the counts it was meant to use (and the IWFM fork uses).
     """
     ll, ur = cfg.lower_left, cfg.upper_right
     nx = _nint((ur.x - ll.x) / cfg.dy)
     ny = _nint((ur.y - ll.y) / cfg.dx)
     if cfg.dx != cfg.dy:
         logger.warning(
-            "Lagrangian grid: DX (%s) != DY (%s); IWFM's grid has %d x %d points "
-            "(intended %d x %d)",
+            "Lagrangian grid: DX (%s) != DY (%s); IWFM 2026.0.1848's grid has %d x %d "
+            "points (intended %d x %d, as in the IWFM fork)",
             cfg.dx,
             cfg.dy,
             nx,
@@ -95,7 +97,7 @@ def lagrangian_grid(cfg: LagrangianSoluteConfig) -> LagrangianGrid:
 
 
 def intended_grid_counts(cfg: LagrangianSoluteConfig) -> tuple[int, int]:
-    """(nx, ny) with DX for x and DY for y."""
+    """(nx, ny) with DX for x and DY for y (the IWFM fork from ac66ffa)."""
     ll, ur = cfg.lower_left, cfg.upper_right
     return _nint((ur.x - ll.x) / cfg.dx), _nint((ur.y - ll.y) / cfg.dy)
 

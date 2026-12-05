@@ -1198,7 +1198,7 @@ def build_transport_model(case: TransportCase, model_dir: Path) -> IWFMModel:
                 output_skip=case.output_every,
                 begin_date=begin,
                 end_date=end,
-                dx=case.cell,  # DX = DY: IWFM swaps them when counting cells
+                dx=case.cell,  # DX = DY: IWFM 2026.0.1848 swaps them when counting cells
                 dy=case.cell,
                 lower_left=Point3D(0.0, 0.0, bottom - case.thickness),
                 upper_right=Point3D(case.length, case.width, top),

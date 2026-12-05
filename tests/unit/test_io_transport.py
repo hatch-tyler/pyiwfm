@@ -193,28 +193,32 @@ class TestOption2Tables:
         (d / "Porosity.dat").write_text(_option2_porosity(rows))
         return read_transport(d / "TransportMain.dat", tmp_path, nodes, NL)
 
-    def test_dummy_token_layout(self, tmp_path: Path) -> None:
-        rows = "  1  0.30\n  1  0.25\n  2  0.31\n  2  0.26\n"
+    def test_value_twice_layout(self, tmp_path: Path) -> None:
+        # Reads the same in IWFM 2026.0.1848 (2 values, first ignored) and the fork (1 value)
+        rows = "  1  0.30\n  0.25  0.25\n  2  0.31\n  0.26  0.26\n"
         cfg = self._read(tmp_path, rows, [1, 2])
         assert cfg.common.porosity is not None
         assert cfg.common.porosity.node_values == {1: [0.30, 0.25], 2: [0.31, 0.26]}
         assert cfg.warnings == []
 
-    def test_one_value_continuation_row_shifts(self, tmp_path: Path, caplog) -> None:
-        # The template's one-value layer-2 row: IWFM reads 2 values, so it
-        # takes node 2's ID as node 1's layer-2 porosity; node 2's read then
-        # starts at "0.26", whose INT() is node 0 -> IWFM stops
-        rows = "  1  0.30\n  0.25\n  2  0.31\n  0.26\n  3 0.5\n"
-        with caplog.at_level(logging.WARNING), pytest.raises(FileFormatError, match="node ID 0"):
-            self._read(tmp_path, rows, [1, 2])
-        assert "every following node shifts" in caplog.text
-
-    def test_one_value_continuation_last_node(self, tmp_path: Path) -> None:
-        # Single node: the shifted read takes the next line's first value
-        rows = "  1  0.30\n  0.25\n  7 0.5\n"
-        cfg = self._read(tmp_path, rows, [1])
+    def test_id_value_layout_differs_in_fork(self, tmp_path: Path) -> None:
+        # IWFM 2026.0.1848 ignores the ID; the fork reads it as the value
+        rows = "  1  0.30\n  1  0.25\n  2  0.31\n  2  0.26\n"
+        cfg = self._read(tmp_path, rows, [1, 2])
         assert cfg.common.porosity is not None
-        assert cfg.common.porosity.node_values[1] == [0.30, 7.0]
+        assert cfg.common.porosity.node_values == {1: [0.30, 0.25], 2: [0.31, 0.26]}
+        assert len(cfg.warnings) == 1
+        assert "the IWFM fork reads 1" in cfg.warnings[0]
+
+    def test_one_value_layout_is_the_forks(self, tmp_path: Path) -> None:
+        # The template's (and the fork's) one-value layer-2 rows; IWFM
+        # 2026.0.1848 would read 2 values per row and shift every node
+        rows = "  1  0.30\n  0.25\n  2  0.31\n  0.26\n"
+        cfg = self._read(tmp_path, rows, [1, 2])
+        assert cfg.common.porosity is not None
+        assert cfg.common.porosity.node_values == {1: [0.30, 0.25], 2: [0.31, 0.26]}
+        assert len(cfg.warnings) == 1
+        assert "every following node shifts" in cfg.warnings[0]
 
     def test_one_row_per_node_warns(self, tmp_path: Path) -> None:
         rows = "  1  0.30  0.25\n  2  0.31  0.26\n"
@@ -232,12 +236,19 @@ class TestOption2Tables:
         with pytest.raises(FileFormatError, match="more than once"):
             self._read(tmp_path, rows, [1, 2])
 
-    def test_writer_emits_dummy_ids(self, tmp_path: Path) -> None:
+    def test_writer_gives_the_value_twice(self, tmp_path: Path) -> None:
         rows = "  1  0.30\n  1  0.25\n  2  0.31\n  2  0.26\n"
         cfg = self._read(tmp_path, rows, [1, 2])
         files = write_transport(cfg, tmp_path / "out", tmp_path)
         again = read_transport(files["main"], tmp_path, [1, 2], NL)
         assert again.common.porosity == cfg.common.porosity
+        assert again.warnings == []
+        rows_out = [
+            ln.split()
+            for p in files.values()
+            for ln in Path(p).read_text(encoding="utf-8").splitlines()
+        ]
+        assert any(len(r) == 2 and r[0] == r[1] and float(r[0]) == 0.25 for r in rows_out)
 
     def test_invalid_option_reads_nothing(self, tmp_path: Path) -> None:
         d = _copy_case(tmp_path, 1)

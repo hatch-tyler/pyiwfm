@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -1115,4 +1116,7 @@ def test_prompt_name_avoids_slashes(tmp_path):
     main.parent.mkdir()
     main.write_text("")
     assert IWFMRunner._prompt_name(main, main.parent) == "Simulation_MAIN.IN\n"
-    assert IWFMRunner._prompt_name(main, tmp_path) == str(main) + "\n"
+    # elsewhere: relative to the working directory (the fork refuses a leading '/')
+    rel = IWFMRunner._prompt_name(main, tmp_path)
+    assert rel == os.path.join("Simulation", "Simulation_MAIN.IN") + "\n"
+    assert not rel.startswith("/")
