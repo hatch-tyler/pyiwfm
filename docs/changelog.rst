@@ -276,18 +276,28 @@ Added
   byte-identical outputs.
 
   The readers reproduce how IWFM reads these files and warn about its
-  quirks:
+  quirks (where the IWFM fork, ac66ffa, reads a file differently, the
+  warning says which build does what):
 
-  - option-2 layer rows need a dummy leading value;
-  - DX/DY are swapped in the grid counts;
-  - the ROW/COLUMN header labels are swapped;
-  - FACTHD only scales the velocity cap;
-  - a zero dispersivity ratio closes the solute file;
-  - the source Z check re-tests X;
-  - tokens are truncated to 16 characters;
-  - TRACKTYPE is case-sensitive and cut to 8 characters;
-  - the transport BDT only sets the step count;
-  - upstream IWFM cuts names at the first ``/``.
+  - option-2 (per node) layer rows: 2026.0.1848 reads two values and drops
+    the first, the fork reads one; the writer gives the value twice, which
+    both read the same way (benchmark
+    ``test_transport_node_tables_read_as_written``), and the reader accepts
+    both layouts;
+  - DX/DY are swapped in the grid counts (2026.0.1848; the fork uses them
+    as given and writes cell centres);
+  - FACTHD: 2026.0.1848 does not scale the heads and uses FACTHD only for
+    the velocity cap and as the ft/m flag of its log labels; the fork
+    multiplies the saved heads by it and refuses FACTHD <= 0 (write 1.0,
+    which both read the same);
+  - in 2026.0.1848 only (fixed in the fork): the ROW/COLUMN header labels
+    are swapped, a zero dispersivity ratio closes the solute file, the
+    source Z check re-tests X, and the transport BDT only sets the step
+    count;
+  - in both builds: tokens are truncated to 16 characters, and TRACKTYPE
+    is case-sensitive and cut to 8 characters;
+  - 2026.0.1848 cuts names at the first ``/``; the fork refuses a name
+    that starts with ``/``.
 
   Where IWFM itself stops, pyiwfm raises ``FileFormatError`` with IWFM's
   message.
@@ -345,8 +355,36 @@ Fixed
 - **IWFMRunner answers IWFM's file prompt with a bare name**: IWFM reads the
   main (or budget) file name list-directed, where ``/`` ends the value, so an
   absolute Unix path came back blank and every run failed on Linux. A file in
-  the working directory is now sent by its name alone. Benchmark timeouts can
-  be stretched with ``IWFM_BENCHMARK_TIMEOUT_SCALE`` (debug/coverage builds).
+  the working directory is now sent by its name alone, any other file by its
+  path relative to the working directory (the IWFM fork refuses a name that
+  starts with ``/``). Benchmark timeouts can be stretched with
+  ``IWFM_BENCHMARK_TIMEOUT_SCALE`` (debug/coverage builds).
+
+- **Groundwater main file: return flows and Kh anomalies.**
+
+  - The return-flow section is optional in IWFM, which probes for it. The
+    reader took the line after the Kh anomalies as IFLAGRF in every file,
+    so in a file without it FACTHP became the flag and the initial heads
+    were misread. It now tells the section apart as IWFM does (an integer
+    flag, then FACTHP and a heads line; ``1.0`` is not a flag), and reads
+    the per-node destinations that follow IFLAGRF = 1
+    (``GWMainFileConfig.return_flow_destinations``). The writers write
+    them back; IFLAGRF = 1 without destinations is written as 0.
+  - Kh anomaly rows are written as IWFM reads them, ``IC IEBK BK[1..NL]``
+    (the IC column was missing), with FACT 1.0, since the stored values
+    already include the source's FACT (it was applied twice).
+  - ``write_gw_main_file`` wrote files IWFM could not read. It swapped the
+    aquitard and aquifer Kv columns, wrote one time unit where IWFM reads
+    three, and left out the anomaly FACT/TUNITH lines and IFLAGRF. It also
+    applied FACTXY to hydrograph coordinates twice, wrote node-number
+    hydrographs as x-y ones, and wrote no comment line to end the
+    per-node parameter block. Its output now reads back unchanged
+    (``tests/unit/test_gw_return_flow.py``).
+
+- **CalcTypHyd output header**: the file label is right-justified in 40
+  columns, as the Fortran ``(A14,A12,A40)`` writes it. The docstring of
+  ``write_pest_output`` now says that the ``.ins`` files are pyiwfm's
+  addition (the Fortran program writes only ``.out`` files).
 
 - **Models written on Linux could not be read by IWFM.** File names were
   written with the OS separator (``ModelWriteConfig.get_relative_path``,

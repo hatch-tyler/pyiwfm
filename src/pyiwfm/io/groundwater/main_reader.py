@@ -16,6 +16,7 @@ initial heads, subsidence) and the legacy free-form
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
@@ -42,6 +43,16 @@ from pyiwfm.io.groundwater.reader import (
     KhAnomalyEntry,
     ParametricGridData,
 )
+
+_INTEGER = re.compile(r"[+-]?\d+")
+
+
+def _is_real(token: str) -> bool:
+    try:
+        float(token.replace("d", "e").replace("D", "E"))
+    except ValueError:
+        return False
+    return True
 
 
 @dataclass
@@ -127,8 +138,11 @@ class GWMainFileConfig:
     kh_anomaly_factor: float = 1.0  # FACT for Kh anomaly
     kh_anomaly_time_unit: str = ""  # TUNITH for Kh anomaly
 
-    # Return flow section
+    # Return flow section (optional in the file: IWFM probes for it)
     return_flow_flag: int = 0  # IFLAGRF
+    # IFLAGRF = 1: (node ID, destination type, destination ID) per node;
+    # type 0 = outside the model, 1 = stream node, 3 = lake
+    return_flow_destinations: list[tuple[int, int, int]] = field(default_factory=list)
 
     # Parametric grid data (NGROUP > 0); interpolated later in model.py
     parametric_grids: list[ParametricGridData] = field(default_factory=list)
@@ -419,23 +433,11 @@ class GWMainFileReader:
                     exc,
                 )
 
-            # ── Return Flow ──────────────────────────────────────────
+            # ── Return Flow (optional) and Initial Heads ─────────────
             try:
-                iflagrf_str = _next_data_or_empty(f)
-                if iflagrf_str:
-                    config.return_flow_flag = int(float(iflagrf_str))
-            except Exception as exc:
-                import logging
-
-                logging.getLogger(__name__).warning(
-                    "Failed to read return flow flag at line %d: %s",
-                    self._line_num,
-                    exc,
-                )
-
-            # ── Initial Heads ────────────────────────────────────────
-            try:
-                config.initial_heads = self._read_initial_heads(f)
+                rows = self._remaining_data_rows(f)
+                start = self._read_return_flow(rows, config)
+                config.initial_heads = self._read_initial_heads(rows[start:])
             except Exception as exc:
                 import logging
 
@@ -1004,7 +1006,54 @@ class GWMainFileReader:
 
         return entries
 
-    def _read_initial_heads(self, f: TextIO) -> NDArray[np.float64] | None:
+    def _remaining_data_rows(self, f: TextIO) -> list[str]:
+        """The data lines left in the file, comments stripped."""
+        rows: list[str] = []
+        for line in f:
+            self._line_num += 1
+            if _is_comment_line(line):
+                continue
+            value, _ = _strip_comment(line)
+            if value.strip():
+                rows.append(value.strip())
+        return rows
+
+    @staticmethod
+    def _read_return_flow(rows: list[str], config: GWMainFileConfig) -> int:
+        """Read the optional return-flow section; return the index of FACTHP.
+
+        IWFM tells whether the section is there the way it does in
+        ``AppGW_New``: the first entry must be an integer flag (IFLAGRF),
+        followed by a destination row when it is 1, then a real (FACTHP) and
+        one more line. Otherwise the section is absent and FACTHP comes first
+        (as in older files). A FACTHP written as ``1.0`` is not taken for the
+        flag (the IWFM fork's rule; compilers differ on reading 1.0 as 1).
+        """
+        if not rows:
+            return 0
+        first = rows[0].split()[0]
+        if not _INTEGER.fullmatch(first):
+            return 0
+        flag = int(first)
+        k = 2 if flag == 1 else 1
+        if k + 1 >= len(rows) or not _is_real(rows[k].split()[0]):
+            return 0
+        config.return_flow_flag = flag
+        index = 1
+        if flag == 1:
+            # One row per node: node ID, destination type, destination ID
+            destinations: list[tuple[int, int, int]] = []
+            while index < len(rows):
+                parts = rows[index].split()
+                if len(parts) < 3 or not all(_INTEGER.fullmatch(p) for p in parts[:3]):
+                    break
+                destinations.append((int(parts[0]), int(parts[1]), int(parts[2])))
+                index += 1
+            config.return_flow_destinations = destinations
+        return index
+
+    @staticmethod
+    def _read_initial_heads(rows: list[str]) -> NDArray[np.float64] | None:
         """Read the Initial Groundwater Head Values section.
 
         Format::
@@ -1014,34 +1063,27 @@ class GWMainFileReader:
 
         Returns an (n_nodes, n_layers) array, or None.
         """
-        # FACTHP
-        facthp_str = _next_data_or_empty(f)
-        if not facthp_str:
+        if not rows:
             return None
         try:
-            facthp = float(facthp_str)
+            facthp = float(rows[0].split()[0])
         except ValueError:
             return None
 
-        rows: list[list[float]] = []
-        for line in f:
-            self._line_num += 1
-            if _is_comment_line(line):
-                continue
-            value, _ = _strip_comment(line)
+        heads_rows: list[list[float]] = []
+        for value in rows[1:]:
             parts = value.split()
             if len(parts) < 2:
                 break
             try:
-                _node_id = int(parts[0])
-                heads = [float(v) * facthp for v in parts[1:]]
-                rows.append(heads)
+                int(parts[0])
+                heads_rows.append([float(v) * facthp for v in parts[1:]])
             except ValueError:
                 break
 
-        if not rows:
+        if not heads_rows:
             return None
-        return np.array(rows, dtype=np.float64)
+        return np.array(heads_rows, dtype=np.float64)
 
 
 # Convenience functions

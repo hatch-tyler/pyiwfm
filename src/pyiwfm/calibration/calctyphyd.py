@@ -739,12 +739,17 @@ def write_pest_output(
     file_config: CalcTypHydFileConfig,
     output_dir: Path,
 ) -> list[Path]:
-    """Write PEST ``.out`` and ``.ins`` files matching Fortran CalcTypHyd format.
+    """Write the type hydrograph ``.out`` files of Fortran CalcTypHyd, plus ``.ins`` files.
 
     For each desired cluster, writes:
 
-    - ``sim_{weights_stem}_cls{N}.out`` — data file
-    - ``sim_{weights_stem}_cls{N}.ins`` — PEST instruction file
+    - ``sim_{weights_stem}_cls{N}.out`` — data file in the Fortran layout
+      (``A14, A12, F20.6`` rows after an ``A14, A12, A40`` header);
+    - ``sim_{weights_stem}_cls{N}.ins`` — PEST instruction file for it. The
+      Fortran program writes no ``.ins`` file; this one is pyiwfm's addition.
+
+    ``weights_stem`` is the weights file name without its directory and last
+    extension, lower-cased by pyiwfm (the Fortran program keeps its case).
 
     Parameters
     ----------
@@ -772,13 +777,9 @@ def write_pest_output(
         # .out file — matches Fortran format: name(16) date(10) value at col 34
         out_path = output_dir / f"sim_{weights_stem}_cls{cls_id}.out"
         with open(out_path, "w", encoding="utf-8") as f:
-            # Header matching Fortran format
-            f.write(
-                f"{'PEST_NAME':>14s}        "
-                f"{'DATE':4s}"
-                f"                          "
-                f"sim_{weights_stem}_cls{cls_id}\n"
-            )
+            # Header: Fortran '(A14,A12,A40)' right-justifies each field
+            label = f"sim_{weights_stem}_cls{cls_id}"
+            f.write(f"{'PEST_NAME':>14s}{'DATE':>12s}{label:>40s}\n")
             for i in range(len(th.dates)):
                 name = th.pest_names[i]
                 date_str = th.dates[i].strftime("%m/%d/%Y")
@@ -852,12 +853,8 @@ def compute_obs_type_hydrographs(
 
         out_path = output_dir / f"{obs_prefix}{weights_stem}_cls{cls_id}.out"
         with open(out_path, "w", encoding="utf-8") as f:
-            f.write(
-                f"{'PEST_NAME':>14s}        "
-                f"{'DATE':4s}"
-                f"                          "
-                f"{obs_prefix}{weights_stem}_cls{cls_id}\n"
-            )
+            label = f"{obs_prefix}{weights_stem}_cls{cls_id}"
+            f.write(f"{'PEST_NAME':>14s}{'DATE':>12s}{label:>40s}\n")
             for i in range(len(th.dates)):
                 name = th.pest_names[i]
                 date_str = th.dates[i].strftime("%m/%d/%Y")

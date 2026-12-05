@@ -152,10 +152,11 @@ def _check_source_xy(
             line_number=r.line_number,
         )
     if not (min(ll.z, ur.z) <= z <= max(ll.z, ur.z)):
-        # IWFM's "Z" check re-tests X, so Z is never validated
+        # IWFM 2026.0.1848's "Z" check re-tests X, so Z is never validated there
         ctx.warn(
             f"{r.path.name}: Z = {z} of source {i} is outside the domain Z range "
-            f"[{ll.z}, {ur.z}]; IWFM does not check Z (its Z test re-tests X)"
+            f"[{ll.z}, {ur.z}]; IWFM 2026.0.1848 does not check Z (its Z test re-tests "
+            "X), the IWFM fork stops"
         )
 
 
@@ -295,21 +296,22 @@ def read_dispersivity(path: Path, ctx: _Ctx) -> DispersivityData:
     r = FortranLineReader(path)
     data = DispersivityData(option=r.read_int("DISPSTYOPT"), factor=r.read_real("FLNDISP"))
     _read_property_table(r, data, ctx, "dispersivity", *_DISPERSIVITY_MSGS)
+    # A zero ratio is valid in the IWFM fork (from ac66ffa; only negative ratios
+    # are fatal), which always reads both. IWFM 2026.0.1848 skips VTRLNGDSPR
+    # after a zero HTRLNGDSPR and closes the file on either zero, so the run
+    # fails anyway there: the file is read as the fork reads it.
     data.horizontal_ratio = r.read_real("HTRLNGDSPR")
-    if data.horizontal_ratio == 0.0:
-        data.vertical_ratio = 0.0
-        ctx.warn(
-            f"{path.name}: HTRLNGDSPR = 0. IWFM then skips VTRLNGDSPR and closes the solute "
-            "transport main file, so the run stops with 'An unopened file is being "
-            "accessed!' while reading INICONC"
-        )
-        return data
     data.vertical_ratio = r.read_real("VTRLNGDSPR")
-    if data.vertical_ratio == 0.0:
-        ctx.warn(
-            f"{path.name}: VTRLNGDSPR = 0. IWFM closes the solute transport main file, so "
-            "the run stops with 'An unopened file is being accessed!' while reading INICONC"
-        )
+    for name, ratio in (
+        ("HTRLNGDSPR", data.horizontal_ratio),
+        ("VTRLNGDSPR", data.vertical_ratio),
+    ):
+        if ratio == 0.0:
+            ctx.warn(
+                f"{path.name}: {name} = 0. IWFM 2026.0.1848 closes the solute transport "
+                "main file, so its run stops with 'An unopened file is being accessed!' "
+                "while reading INICONC; the IWFM fork accepts it"
+            )
     return data
 
 
@@ -344,8 +346,9 @@ def read_lagrangian_solute(path: Path, ctx: _Ctx) -> LagrangianSoluteConfig:
     if ctx.simulation_begin and cfg.begin_date != ctx.simulation_begin:
         ctx.warn(
             f"{path.name}: solute transport BDT {cfg.begin_date} differs from the "
-            f"Simulation BDT {ctx.simulation_begin}; IWFM always starts transport at the "
-            "Simulation BDT and uses this BDT only to count the steps to EDT"
+            f"Simulation BDT {ctx.simulation_begin}; IWFM 2026.0.1848 always starts "
+            "transport at the Simulation BDT and uses this BDT only to count the steps "
+            "to EDT; the IWFM fork starts at this BDT and stops if it is earlier"
         )
     cfg.dx = r.read_real("DX")
     if cfg.dx <= 0:
@@ -425,9 +428,6 @@ def read_solute_main(path: Path, ctx: _Ctx) -> SoluteTransportConfig:
     assert cfg.dispersivity_file is not None
     ctx.check_text(cfg.dispersivity_file, "solute transport dispersivity file")
     cfg.dispersivity = read_dispersivity(cfg.dispersivity_file, ctx)
-    if cfg.dispersivity.horizontal_ratio == 0.0 or cfg.dispersivity.vertical_ratio == 0.0:
-        # IWFM closed this file: nothing more is read
-        return cfg
     ini = r.read_string("INICONC")
     if not ini:
         raise FileFormatError(
@@ -487,7 +487,8 @@ def read_particle_tracking(path: Path, ctx: _Ctx) -> PartTrackingConfig:
     if ctx.simulation_begin and cfg.begin_date != ctx.simulation_begin:
         ctx.warn(
             f"{path.name}: particle tracking BDT {cfg.begin_date} differs from the "
-            f"Simulation BDT {ctx.simulation_begin}; IWFM starts at the Simulation BDT"
+            f"Simulation BDT {ctx.simulation_begin}; IWFM 2026.0.1848 starts at the "
+            "Simulation BDT; the IWFM fork starts at this BDT and stops if it is earlier"
         )
     cfg.lower_left = _read_point(r, "X_LWRLFT Y_LWRLFT Z_LWRLFT")
     cfg.upper_right = _read_point(r, "X_UPRRGT Y_UPRRGT Z_UPRRGT")

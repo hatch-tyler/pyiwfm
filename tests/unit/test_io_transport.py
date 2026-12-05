@@ -279,9 +279,11 @@ class TestQuirks:
         d = _copy_case(tmp_path, 2)
         _replace(d / "Dispersivity.dat", "0.1                 / HTRLNGDSPR", "0.0 / HTRLNGDSPR")
         cfg = read_transport(d / "TransportMain.dat", tmp_path, NODES, NL)
-        assert any("unopened file" in w for w in cfg.warnings)
-        assert cfg.solute is not None
-        assert cfg.solute.initial_concentration is None  # IWFM never gets there
+        assert any("unopened file" in w and "fork accepts" in w for w in cfg.warnings)
+        assert cfg.solute is not None and cfg.solute.dispersivity is not None
+        # Read as the fork reads it: VTRLNGDSPR follows, then the rest of the file
+        assert cfg.solute.dispersivity.vertical_ratio != 0.0
+        assert cfg.solute.initial_concentration is not None
 
     def test_facthd_two_is_not_meters(self, tmp_path: Path) -> None:
         d = _copy_case(tmp_path, 1)

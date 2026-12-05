@@ -530,16 +530,23 @@ class GWComponentWriter(TemplateWriter):
         lines += [bar, "C                       Kh Anomaly Data", bar]
         n_kh = len(cfg.kh_anomalies)
         lines.append(f"     {n_kh}                          / NEBK")
-        lines.append(f"     {cfg.kh_anomaly_factor}                        / FACT")
-        lines.append(f"     {cfg.kh_anomaly_time_unit:<24}/ TUNITH")
+        # The stored values already include the source's FACT
+        lines.append("     1.0                        / FACT")
+        lines.append(f"     {cfg.kh_anomaly_time_unit or '1DAY':<24}/ TUNITH")
 
-        for entry in cfg.kh_anomalies:
+        # IWFM rows: IC IEBK BK[1] ... BK[NL]
+        for ic, entry in enumerate(cfg.kh_anomalies, start=1):
             bk_str = "  ".join(f"{v:.8g}" for v in entry.kh_per_layer)
-            lines.append(f"     {entry.element_id}  {bk_str}")
+            lines.append(f"     {ic}  {entry.element_id}  {bk_str}")
 
         # ── Return flows ──────────────────────────────────
         lines += [bar, "C                       GW Return Flows", bar]
-        lines.append(f"    {cfg.return_flow_flag}                           / IFLAGRF")
+        from pyiwfm.io.groundwater.main_writer import return_flow_rows
+
+        flag, destinations = return_flow_rows(cfg)
+        lines.append(f"    {flag}                           / IFLAGRF")
+        for node_id, dest_type, dest_id in destinations:
+            lines.append(f"    {node_id:<7}  {dest_type:>3}  {dest_id:>7}")
 
         # ── Initial heads ─────────────────────────────────
         lines += [bar, "C                       Initial Groundwater Heads", bar]
