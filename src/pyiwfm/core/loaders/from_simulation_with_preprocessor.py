@@ -1053,6 +1053,13 @@ def load_from_simulation_with_preprocessor(
                     # v5.0 outflow ratings
                     if lake_config.outflow_ratings:
                         model.metadata["lake_n_outflow_ratings"] = len(lake_config.outflow_ratings)
+                        for rating in lake_config.outflow_ratings:
+                            if rating.lake_id in lakes.lakes:
+                                lake = lakes.lakes[rating.lake_id]
+                                lake.outflow_rating_elevations = [
+                                    pt.elevation for pt in rating.points
+                                ]
+                                lake.outflow_rating_flows = [pt.outflow for pt in rating.points]
 
                 except _COMPONENT_LOAD_EXCEPTIONS:
                     # Fall back to reading as lake definitions file

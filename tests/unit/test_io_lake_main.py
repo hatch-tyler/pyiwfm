@@ -203,7 +203,6 @@ class TestLakeMainFileReaderV50:
         content = (
             "#5.0\n"
             "C *** DO NOT DELETE ABOVE LINE ***\n"
-            "                                   / MaxElevFile\n"
             "                                   / BudgetFile\n"
             "                                   / FinalElevFile\n"
             "    1.0                            / FactK\n"
@@ -219,13 +218,12 @@ class TestLakeMainFileReaderV50:
         content = (
             "#5.0\n"
             "C *** DO NOT DELETE ABOVE LINE ***\n"
-            "                                   / MaxElevFile\n"
             "                                   / BudgetFile\n"
             "                                   / FinalElevFile\n"
             "    1.0                            / FactK\n"
             "    1DAY                           / TimeUnit\n"
             "    1.0                            / FactL\n"
-            "    1    0.001    10.0    1    1    1    TestLake\n"
+            "    1    0.001    10.0    1    1    TestLake\n"
             "    1.0                            / ElevFactor\n"
             "    1.0                            / OutflowFactor\n"
             "    1DAY                           / OutflowTimeUnit\n"
@@ -237,7 +235,10 @@ class TestLakeMainFileReaderV50:
         config = LakeMainFileReader().read(filepath)
 
         assert config.version == "5.0"
+        assert config.max_elev_file is None
         assert len(config.lake_params) == 1
+        lp = config.lake_params[0]
+        assert (lp.max_elev_col, lp.et_col, lp.precip_col, lp.name) == (0, 1, 1, "TestLake")
         assert config.elev_factor == pytest.approx(1.0)
         assert config.outflow_factor == pytest.approx(1.0)
 
@@ -255,13 +256,12 @@ class TestLakeMainFileReaderV50:
         content = (
             "#5.0\n"
             "C *** DO NOT DELETE ABOVE LINE ***\n"
-            "                                   / MaxElevFile\n"
             "                                   / BudgetFile\n"
             "                                   / FinalElevFile\n"
             "    1.0                            / FactK\n"
             "    1DAY                           / TimeUnit\n"
             "    1.0                            / FactL\n"
-            "    1    0.001    10.0    1    1    1\n"
+            "    1    0.001    10.0    1    1\n"
             "    0.3048                         / ElevFactor (ft to m)\n"
             "    0.0283168                      / OutflowFactor (cfs to cms)\n"
             "    1DAY                           / OutflowTimeUnit\n"
@@ -282,14 +282,13 @@ class TestLakeMainFileReaderV50:
         content = (
             "#5.0\n"
             "C *** DO NOT DELETE ABOVE LINE ***\n"
-            "                                   / MaxElevFile\n"
             "                                   / BudgetFile\n"
             "                                   / FinalElevFile\n"
             "    1.0                            / FactK\n"
             "    1DAY                           / TimeUnit\n"
             "    1.0                            / FactL\n"
-            "    1    0.001    10.0    1    1    1\n"
-            "    2    0.002    20.0    2    2    2\n"
+            "    1    0.001    10.0    1    1\n"
+            "    2    0.002    20.0    2    2\n"
             "    1.0                            / ElevFactor\n"
             "    1.0                            / OutflowFactor\n"
             "    1DAY                           / OutflowTimeUnit\n"

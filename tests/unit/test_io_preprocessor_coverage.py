@@ -323,13 +323,13 @@ class TestPreProcessorWriterClass:
     def test_write_lake_config(self, tmp_path: Path) -> None:
         """Test write_lake_config with lakes."""
         model = _make_mock_model(has_lakes=True)
-        config = PreProcessorFileConfig(output_dir=tmp_path)
+        config = PreProcessorFileConfig(output_dir=tmp_path, lake_version="4.0")
         writer = PreProcessorWriter(model, config)
 
         filepath = writer.write_lake_config()
 
         content = filepath.read_text()
-        assert content.startswith("#4.0")
+        assert content.startswith("#4.0")  # the lake version of the simulation
         assert "LAKE CONFIGURATION FILE" in content
         assert "/ NLAKE" in content  # IWFM layout: no lake names in this file
 

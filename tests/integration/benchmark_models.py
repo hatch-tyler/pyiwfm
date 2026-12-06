@@ -2535,3 +2535,245 @@ def build_small_watershed_model(case: NativeRootZoneCase, cn: float = 70.0) -> I
     )
     model.small_watersheds = sw
     return model
+
+
+@dataclass
+class LakeCase:
+    """A lake over all four 1000 ft elements of the native root zone mesh
+    (flat ground at 1000 ft: IWFM's storage rating is the lake area times
+    the depth), above a confined aquifer (top 900, bottom 800 ft) whose
+    heads are uniform (high Kh, every node takes water in proportion to
+    its area).
+
+    Lake and aquifer exchange ``(K'/b') A (E - h)`` while both stand above
+    the ground surface; with the aquifer below it the lake drains at
+    ``(K'/b') A (E - G)`` whatever the head. Confined storage is
+    ``Ss b``, capped at Sy (IWFM), so keep ``Ss b <= Sy``.
+
+    Version 4.0 lakes spill above ``max_elevation``; version 5.0 lakes
+    release the flow of the outflow rating table (its last point is the
+    maximum elevation)."""
+
+    version: str = "4.0"
+    bed_k: float = 0.5  # ft/day
+    bed_thickness: float = 2.0  # ft -> K'/b' = 0.25 per day
+    lake_elevation: float = 1008.0
+    head: float = 1002.0
+    ss: float = 0.0025  # 1/ft -> S = 0.25 over the 100 ft layer
+    sy: float = 0.3
+    kh: float = 1000.0
+    precip: tuple[float, ...] = (0.0,)  # ft/day, daily records
+    et: float = 0.0  # ft/day
+    days: int = 10
+    time_step: str = "DAY"
+    max_elevation: float = float("inf")  # v4.0
+    rating_elevations: tuple[float, ...] = (1009.0, 1010.0)  # v5.0
+    rating_flows: tuple[float, ...] = (0.0, 0.0)  # cu.ft/day
+    ground: float = 1000.0
+    top: float = 900.0
+    bottom: float = 800.0
+
+    @property
+    def area(self) -> float:
+        return 4.0e6
+
+    @property
+    def leakance(self) -> float:
+        """K'/b', 1/day."""
+        return self.bed_k / self.bed_thickness
+
+    @property
+    def storativity(self) -> float:
+        """The aquifer's storage per unit area at the current head."""
+        if self.head >= self.top:
+            return min(self.ss * (self.top - self.bottom), self.sy)
+        return self.sy
+
+
+def build_lake_model(case: LakeCase) -> IWFMModel:
+    """The lake problem (pyiwfm's lake writers, both lake versions)."""
+    from pyiwfm.components.lake import AppLake, Lake, LakeElement
+
+    rz = NativeRootZoneCase(
+        precip=case.precip, et=case.et, days=case.days, time_step=case.time_step
+    )
+    model = build_native_rootzone_model(rz)
+    model.name = "Lake"
+    gw = model.groundwater
+    gw.heads[:] = case.head
+    params = gw.aquifer_params
+    params.kh[:] = case.kh
+    params.specific_storage[:] = case.ss
+    params.specific_yield[:] = case.sy
+    model.stratigraphy.gs_elev[:] = case.ground
+    model.stratigraphy.top_elev[:] = case.top
+    model.stratigraphy.bottom_elev[:] = case.bottom
+    eids = sorted(model.mesh.elements)
+    lakes = AppLake()
+    lakes.add_lake(
+        Lake(
+            id=1,
+            name="Lake",
+            initial_elevation=case.lake_elevation,
+            max_elevation=case.max_elevation,
+            elements=eids,
+            bed_conductivity=case.bed_k,
+            bed_thickness=case.bed_thickness,
+            et_column=1,
+            precip_column=1,
+            max_elev_column=1,
+            outflow_rating_elevations=list(case.rating_elevations),
+            outflow_rating_flows=list(case.rating_flows),
+        )
+    )
+    for e in eids:
+        lakes.add_lake_element(LakeElement(element_id=e, lake_id=1))
+    model.lakes = lakes
+    model.metadata["lake_version"] = case.version
+    return model
+
+
+def read_lake_budget(model_dir: Path):  # noqa: ANN201
+    """Lake budget of the first lake (one row per time step)."""
+    from pyiwfm.io.budget.reader import BudgetReader
+
+    return BudgetReader(model_dir / "Results" / "LakeBud.hdf").get_dataframe(0)
+
+
+def read_final_heads(model_dir: Path) -> NDArray[np.float64]:
+    """GWHeadAll.out (one layer) as (n_rows, n_nodes); row 0 is the
+    initial state."""
+    rows = []
+    for line in (model_dir / "Results" / "GWHeadAll.out").read_text().splitlines():
+        parts = line.split()
+        if not parts or line.lstrip().startswith("*") or "_" not in parts[0]:
+            continue
+        rows.append([float(v) for v in parts[1:]])
+    return np.array(rows)
+
+
+@dataclass
+class StorageSwitchCase:
+    """Uniform pumping ``w`` from a closed one-layer aquifer whose head
+    starts above the layer top (confined, storage ``Ss b``, capped at Sy
+    by IWFM) and falls below it (unconfined, storage Sy): the head falls
+    linearly, at ``w / (Ss b)`` and then ``w / Sy``. IWFM's storage is a
+    piecewise-linear function of head, so each implicit step lands on the
+    exact solution, a step that crosses the top included."""
+
+    pumping: float = 0.01  # ft/day
+    ss: float = 1.0e-4  # 1/ft -> S = 0.01
+    sy: float = 0.1
+    top: float = 100.0
+    bottom: float = 0.0
+    head: float = 101.5
+    days: int = 10
+
+    @property
+    def confined_storage(self) -> float:
+        return min(self.ss * (self.top - self.bottom), self.sy)
+
+    def exact(self, t: NDArray[np.float64]) -> NDArray[np.float64]:
+        water = self.pumping * np.asarray(t, dtype=float)  # depth of water removed
+        above = (self.head - self.top) * self.confined_storage  # water above the top
+        return np.where(
+            water <= above,
+            self.head - water / self.confined_storage,
+            self.top - (water - above) / self.sy,
+        )
+
+
+def build_storage_switch_model(case: StorageSwitchCase) -> IWFMModel:
+    """The storage switch problem on a 2 x 2 mesh of 1000 ft elements."""
+    mesh = quad_mesh(np.array([0.0, 1000.0, 2000.0]), np.array([0.0, 1000.0, 2000.0]))
+    strat, gw = _one_layer(
+        mesh, case.top, case.bottom, 10.0, case.ss, case.sy, case.head, confined=True
+    )
+    _areal_recharge(mesh, gw, -case.pumping)
+    gw.hydrograph_locations.append(
+        HydrographLocation(node_id=5, layer=1, x=1000.0, y=1000.0, name="C")
+    )
+    return IWFMModel(
+        name="StorageSwitch",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata=_metadata(datetime(2000, 1, 1), case.days, "DAY"),
+    )
+
+
+@dataclass
+class ManufacturedCase:
+    """Method of manufactured solutions: on a square of side L with the
+    head fixed at h0 on the edges, the steady head
+    ``h0 + A sin(pi x / L) sin(pi y / L)`` solves ``T lap(h) + w = 0`` for
+    recharge ``w = 2 T (pi / L)^2 (h - h0)``. Each element gets the exact
+    average of w over its area; a second-order scheme's nodal error falls
+    four times when the mesh spacing halves."""
+
+    n: int = 8  # elements per side
+    length: float = 1000.0
+    amplitude: float = 10.0
+    h0: float = 1100.0
+    kh: float = 10.0
+    thickness: float = 100.0
+    days: int = 3
+
+    @property
+    def transmissivity(self) -> float:
+        return self.kh * self.thickness
+
+    def head(self, x: NDArray[np.float64], y: NDArray[np.float64]) -> NDArray[np.float64]:
+        k = math.pi / self.length
+        return self.h0 + self.amplitude * np.sin(k * x) * np.sin(k * y)
+
+    def mean_recharge(self, x1: float, x2: float, y1: float, y2: float) -> float:
+        """Exact mean of w over the rectangle [x1, x2] x [y1, y2]."""
+        k = math.pi / self.length
+        mx = (math.cos(k * x1) - math.cos(k * x2)) / (k * (x2 - x1))
+        my = (math.cos(k * y1) - math.cos(k * y2)) / (k * (y2 - y1))
+        return 2.0 * self.transmissivity * k * k * self.amplitude * mx * my
+
+
+def build_manufactured_model(case: ManufacturedCase) -> IWFMModel:
+    """The manufactured problem on an n x n quadrilateral mesh."""
+    from pyiwfm.components.groundwater import ElementPumping
+
+    xs = np.linspace(0.0, case.length, case.n + 1)
+    mesh = quad_mesh(xs, xs)
+    top = 1000.0
+    strat, gw = _one_layer(mesh, top, top - case.thickness, case.kh, 1.0e-6, 0.1, case.h0)
+    edge = [
+        nid
+        for nid, nd in sorted(mesh.nodes.items())
+        if min(nd.x, nd.y) < 1e-6 or max(nd.x, nd.y) > case.length - 1e-6
+    ]
+    gw.boundary_conditions = [
+        BoundaryCondition(
+            id=1, bc_type="specified_head", nodes=edge, values=[case.h0] * len(edge), layer=1
+        )
+    ]
+    for eid in sorted(mesh.elements):
+        el = mesh.elements[eid]
+        vx = [mesh.nodes[v].x for v in el.vertices]
+        vy = [mesh.nodes[v].y for v in el.vertices]
+        w = case.mean_recharge(min(vx), max(vx), min(vy), max(vy))
+        gw.element_pumping.append(
+            ElementPumping(
+                element_id=eid,
+                layer=1,
+                pump_rate=-w * float(el.area),
+                pump_column=eid,  # each element its own rate
+                pump_fraction=1.0,
+                dist_method=1,
+                layer_factors=[1.0],
+                dest_type=0,
+            )
+        )
+    return IWFMModel(
+        name="Manufactured",
+        mesh=mesh,
+        stratigraphy=strat,
+        groundwater=gw,
+        metadata=_metadata(datetime(2000, 1, 1), case.days, "DAY"),
+    )

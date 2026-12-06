@@ -823,3 +823,113 @@ def van_genuchten_moisture(
         else:
             hi = mid
     return 0.5 * (lo + hi)
+
+
+def lake_aquifer_steps(
+    lake0: float,
+    head0: float,
+    leakance: float,
+    storativity: float,
+    dt: float,
+    n_steps: int,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Lake elevation and aquifer head after each implicit (backward Euler)
+    step of a lake over an aquifer of the same area, both above the ground:
+    ``dE/dt = -k (E - h)``, ``S dh/dt = k (E - h)``, ``k = K'/b'``. The
+    difference decays by ``1 / (1 + k (1 + 1/S) dt)`` a step towards
+    ``(E0 + S h0) / (1 + S)``; as dt -> 0, ``exp(-k (1 + 1/S) t)``."""
+    s = storativity
+    final = (lake0 + s * head0) / (1.0 + s)
+    n = np.arange(1, n_steps + 1)
+    diff = (lake0 - head0) / (1.0 + leakance * (1.0 + 1.0 / s) * dt) ** n
+    return final + diff * s / (1.0 + s), final - diff / (1.0 + s)
+
+
+def lake_steps(
+    lake0: float,
+    ground: float,
+    leakance: float,
+    dt: float,
+    precip: ArrayLike,
+    et: float,
+    outflow_coeff: float = 0.0,
+    outflow_elev: float = math.inf,
+    max_elev: float = math.inf,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Implicit steps of a vertical-walled lake on flat ground (elevation
+    ``ground``) over an aquifer below the ground, as IWFM computes them:
+
+    * rain ``precip[i] dt`` (depth) on step i;
+    * evaporation ``min(depth + rain, et dt)``, from the depth at the
+      start of the step (IWFM's lake ETa);
+    * drainage through the bed ``k (E - ground)`` (implicit);
+    * outflow ``outflow_coeff (E - outflow_elev)`` above outflow_elev (a
+      linear rating, v5.0; implicit; per unit lake area);
+    * above ``max_elev`` (v4.0) the lake stays there and the excess leaves.
+
+    Returns the elevation and the outflow (depth over the lake) of each
+    step. The lake bed is the lowest elevation."""
+    k, out_c = leakance, outflow_coeff
+    e, elevs, outs = lake0, [], []
+    for rain in np.asarray(precip, dtype=float) * dt:
+        eta = min(max(e - ground, 0.0) + rain, et * dt)
+        rhs = e + rain - eta + dt * k * ground
+        new = rhs / (1.0 + dt * k)
+        out = 0.0
+        if out_c and new > outflow_elev:
+            new = (rhs + dt * out_c * outflow_elev) / (1.0 + dt * (k + out_c))
+            out = dt * out_c * (new - outflow_elev)
+        if new > max_elev:
+            out = e + rain - eta - dt * k * (max_elev - ground) - max_elev
+            new = max_elev
+        e = max(new, ground)
+        elevs.append(e)
+        outs.append(out)
+    return np.array(elevs), np.array(outs)
+
+
+def campbell_drainage(
+    t: ArrayLike,
+    moisture0: float,
+    k_sat: float,
+    porosity: float,
+    pore_size_index: float,
+    depth: float,
+) -> NDArray[np.float64]:
+    """Moisture of a root zone of thickness *depth* draining by gravity
+    (no inflow or ET) with Campbell's conductivity:
+    ``dtheta/dt = -(K / D) (theta / n)^c``, ``c = 3 + 2 / lambda``, so
+    ``(theta/n)^(1-c) = (theta0/n)^(1-c) + (c - 1) K t / (n D)``."""
+    c = 3.0 + 2.0 / pore_size_index
+    u0 = moisture0 / porosity
+    t = np.asarray(t, dtype=float)
+    return porosity * (u0 ** (1.0 - c) + (c - 1.0) * k_sat * t / (porosity * depth)) ** (
+        1.0 / (1.0 - c)
+    )
+
+
+def campbell_drainage_steps(
+    moisture0: float,
+    k_sat: float,
+    porosity: float,
+    pore_size_index: float,
+    depth: float,
+    dt: float,
+    n_steps: int,
+    fast: bool = False,
+) -> NDArray[np.float64]:
+    """The same drainage in implicit steps, as IWFM's root zone takes them:
+    ``theta' + (dt / D) K(theta') = theta`` (``fast=True``: IWFM's
+    conductivity, :func:`iwfm_fast_exp`)."""
+    out, theta = [], moisture0
+    for _ in range(n_steps):
+        lo, hi = 0.0, theta
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            f = mid + dt / depth * campbell_conductivity(
+                mid, k_sat, porosity, pore_size_index, fast
+            )
+            lo, hi = (mid, hi) if f < theta else (lo, mid)
+        theta = 0.5 * (lo + hi)
+        out.append(theta)
+    return np.array(out)
