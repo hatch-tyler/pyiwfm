@@ -72,7 +72,12 @@ class CacheStateMixin:
         if self._model is None:
             return
 
-        cache_path = self._get_cache_path()
+        try:
+            cache_path = self._get_cache_path()
+        except OSError as e:
+            # e.g. a read-only model directory: run without the cache
+            logger.warning("SQLite cache unavailable (cannot create cache dir): %s", e)
+            return
         if cache_path is None:
             return
 

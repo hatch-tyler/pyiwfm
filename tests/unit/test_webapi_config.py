@@ -133,12 +133,25 @@ class TestModelState:
         state.set_model(model)
         assert state._crs == "+proj=utm +zone=10 +datum=NAD83 +units=us-ft +no_defs"
 
-    def test_results_dir_from_metadata(self):
+    def test_results_dir_from_metadata(self, tmp_path, monkeypatch):
+        # Keep the cache out of /some/path (not writable on Linux; on
+        # Windows it would create C:\some)
+        monkeypatch.setenv("PYIWFM_CACHE_DIR", str(tmp_path / "cache"))
         state = ModelState()
         model = _make_mock_model()
         model.metadata = {"simulation_file": "/some/path/Simulation.in"}
         state.set_model(model)
         assert state._results_dir == Path("/some/path")
+
+    def test_unwritable_cache_dir_does_not_stop_set_model(self, tmp_path):
+        # A file where the cache directory should go makes mkdir fail
+        blocker = tmp_path / "results"
+        blocker.write_text("")
+        state = ModelState()
+        model = _make_mock_model()
+        model.metadata = {"simulation_file": str(blocker / "Simulation.in")}
+        state.set_model(model)
+        assert state._results_dir == blocker
 
     def test_results_dir_none_without_metadata(self):
         state = ModelState()
