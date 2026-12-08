@@ -387,8 +387,9 @@ class TestLakeWriterEdgeCases:
         result = writer.write_main()
         content = result.read_text()
 
-        # Should use default bed_conductivity (2.0)
-        assert "2.0" in content
+        # Should use default bed_conductivity (2.0) and thickness (1.0)
+        row = next(ln.split() for ln in content.splitlines() if ln.split()[:1] == ["1"])
+        assert (float(row[1]), float(row[2])) == (2.0, 1.0)
 
     def test_lake_no_name_uses_default(self, lake_config):
         """Test lakes without name use default naming."""

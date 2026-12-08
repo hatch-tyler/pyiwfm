@@ -732,10 +732,12 @@ class LakeMainFileReader:
             config.version = self._read_version(f)
             is_v50 = config.version.startswith("5")
 
-            # Max lake elevation file path
-            max_elev_path = _next_data_or_empty(f)
-            if max_elev_path:
-                config.max_elev_file = _resolve_path_f(base_dir, max_elev_path)
+            # Max lake elevation file path (v4.0 only: v5.0 takes the
+            # maximum elevation from the last point of each rating table)
+            if not is_v50:
+                max_elev_path = _next_data_or_empty(f)
+                if max_elev_path:
+                    config.max_elev_file = _resolve_path_f(base_dir, max_elev_path)
 
             # Budget output file path
             budget_path = _next_data_or_empty(f)
@@ -760,17 +762,17 @@ class LakeMainFileReader:
             if factl_str:
                 config.depth_factor = float(factl_str)
 
-            # Per-lake parameter lines
-            # We read lines until we encounter something that doesn't parse
-            # as a lake parameter line. Each line has:
-            # CLAKE_ID  CLAKE  DLAKE  MaxElev_Col  ET_Col  Precip_Col  [Name]
+            # Per-lake parameter lines, read until a line that is not one:
+            #   v4.0: IL  CLAKE  DLAKE  ICHLMAX  ICETLK  ICPCPLK  [NAMELK]
+            #   v5.0: IL  CLAKE  DLAKE  ICETLK  ICPCPLK  [NAMELK]
+            n_num = 5 if is_v50 else 6
             while True:
                 data = _next_data_or_empty(f)
                 if not data:
                     break
 
                 parts = data.split()
-                if len(parts) < 6:
+                if len(parts) < n_num:
                     # Not a lake param line: the v5.0 elevation factor, or
                     # (v4.0) the initial conditions' factor
                     if len(parts) == 1:
@@ -785,14 +787,17 @@ class LakeMainFileReader:
                     break
 
                 try:
+                    cols = [int(float(v)) for v in parts[3:n_num]]
+                    if is_v50:
+                        cols.insert(0, 0)  # no maximum elevation column
                     param = LakeParamSpec(
                         lake_id=int(float(parts[0])),
                         conductance_coeff=float(parts[1]),
                         depth_denom=float(parts[2]),
-                        max_elev_col=int(float(parts[3])),
-                        et_col=int(float(parts[4])),
-                        precip_col=int(float(parts[5])),
-                        name=" ".join(parts[6:]) if len(parts) > 6 else "",
+                        max_elev_col=cols[0],
+                        et_col=cols[1],
+                        precip_col=cols[2],
+                        name=" ".join(parts[n_num:]),
                     )
                     config.lake_params.append(param)
                 except (ValueError, IndexError):

@@ -14,11 +14,15 @@ import pytest
 
 from tests.integration.analytical import (
     bessel_k0,
+    campbell_drainage,
+    campbell_drainage_steps,
     dupuit_discharge,
     dupuit_head,
     ferris_from_rest,
     ferris_periodic,
     hantush_drawdown,
+    lake_aquifer_steps,
+    lake_steps,
     recharge_mound_rise,
     stehfest_inverse,
     stream_step_loss,
@@ -213,3 +217,45 @@ def test_dupuit_ends_and_mass_balance() -> None:
     # outflow at the right minus inflow at the left = recharge
     ends = dupuit_discharge([0.0, 2000.0], 100.0, 50.0, 2000.0, 10.0, 0.005)
     assert ends[1] - ends[0] == pytest.approx(0.005 * 2000.0)
+
+
+def test_lake_aquifer_steps_conserve_water_and_converge() -> None:
+    lake, head = lake_aquifer_steps(1008.0, 1002.0, 0.25, 0.25, 1.0, 20)
+    np.testing.assert_allclose(lake + 0.25 * head, 1008.0 + 0.25 * 1002.0)
+    assert lake[-1] == pytest.approx((1008.0 + 0.25 * 1002.0) / 1.25, abs=1e-6)
+    # small steps approach the exponential
+    lake, _ = lake_aquifer_steps(1008.0, 1002.0, 0.25, 0.25, 1e-4, 10_000)
+    rate = 0.25 * (1.0 + 1.0 / 0.25)
+    final = (1008.0 + 0.25 * 1002.0) / 1.25
+    assert lake[-1] - final == pytest.approx(6.0 * 0.2 * math.exp(-rate), rel=1e-3)
+
+
+def test_lake_steps_balance() -> None:
+    """Each step: rain - ET - drainage - outflow = change in depth."""
+    k, g, dt = 0.05, 1000.0, 1.0
+    rain = np.array([1.0, 1.0, 0.2, 0.0])
+    elev, out = lake_steps(1002.0, g, k, dt, rain, 0.1, outflow_coeff=0.5, outflow_elev=1002.5)
+    prev = np.concatenate([[1002.0], elev[:-1]])
+    drain = k * dt * (elev - g)
+    np.testing.assert_allclose(prev + rain - 0.1 - drain - out, elev, atol=1e-12)
+    np.testing.assert_allclose(out, np.maximum(0.5 * (elev - 1002.5), 0.0), atol=1e-12)
+    # a maximum elevation caps the lake and lets the rest out
+    elev, out = lake_steps(1002.0, g, k, dt, rain, 0.0, max_elev=1002.5)
+    assert elev.max() == 1002.5 and out[0] > 0.0
+    # a dry lake stays at its bed
+    elev, _ = lake_steps(1000.1, g, k, dt, [0.0] * 3, 0.3)
+    np.testing.assert_allclose(elev, g)
+
+
+def test_campbell_drainage_steps_converge_to_the_closed_form() -> None:
+    args = (0.40, 0.1, 0.45, 0.6, 3.0)
+    exact = campbell_drainage(10.0, *args)
+    coarse = campbell_drainage_steps(*args, 1.0, 10)[-1]
+    fine = campbell_drainage_steps(*args, 0.01, 1000)[-1]
+    assert abs(fine - exact) < abs(coarse - exact) / 50.0
+    assert fine == pytest.approx(exact, abs=5e-5)  # first order in the step
+    # the closed form solves d theta / dt = -(K / D) (theta / n)^c
+    c = 3.0 + 2.0 / 0.6
+    t, h = 5.0, 1e-5
+    rate = (campbell_drainage(t + h, *args) - campbell_drainage(t - h, *args)) / (2 * h)
+    assert rate == pytest.approx(-0.1 / 3.0 * (campbell_drainage(t, *args) / 0.45) ** c, rel=1e-6)

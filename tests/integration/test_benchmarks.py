@@ -52,6 +52,18 @@ solution checks all three, and IWFM itself.
   100 ft of vadose zone (storage, front arrival).
 * Terzaghi (1925): consolidation of a doubly drained delay interbed (IWFM
   subsidence v5.0) after a step drop of the aquifer head.
+* Lakes (both versions): a lake and the aquifer below exchanging water
+  through the bed (two linear reservoirs; exact per implicit step, and the
+  exponential as the step shrinks); a perched lake draining to its bed;
+  rain, evaporation and drying; spilling above the maximum elevation
+  (v4.0); a linear outflow rating (v5.0, a linear reservoir).
+* Confined-unconfined storage: the head under uniform pumping falls at
+  w / (Ss b) above the layer top and w / Sy below it.
+* Method of manufactured solutions: the steady head error falls fourfold
+  each time the mesh spacing halves (second order).
+* Campbell gravity drainage of the root zone (closed form, and IWFM's
+  implicit steps).
+* Linear-reservoir recession of a small watershed's aquifer (baseflow).
 """
 
 from __future__ import annotations
@@ -73,6 +85,8 @@ from pyiwfm.io.transport.config import AquiferPropertyData
 from pyiwfm.io.transport.results import read_concentrations, read_particle_paths
 from pyiwfm.runner.runner import find_iwfm_executables
 from tests.integration.analytical import (
+    campbell_drainage,
+    campbell_drainage_steps,
     campbell_moisture,
     delay_interbed_compaction,
     dupuit_head,
@@ -81,6 +95,8 @@ from tests.integration.analytical import (
     hantush_drawdown,
     hunt_depletion,
     injection_1d,
+    lake_aquifer_steps,
+    lake_steps,
     no_delay_compaction,
     ogata_banks,
     point_source_plume,
@@ -105,12 +121,15 @@ from tests.integration.benchmark_models import (
     GeneralHeadCase,
     HantushCase,
     ImageWellCase,
+    LakeCase,
     ManningChannelCase,
+    ManufacturedCase,
     NativeRootZoneCase,
     PlumeCase,
     RadialTravelCase,
     RechargeMoundCase,
     RecoveryCase,
+    StorageSwitchCase,
     StreamDepletionCase,
     StreamStageCase,
     TerzaghiCase,
@@ -126,12 +145,15 @@ from tests.integration.benchmark_models import (
     build_general_head_model,
     build_hantush_model,
     build_image_well_model,
+    build_lake_model,
     build_manning_channel_model,
+    build_manufactured_model,
     build_native_rootzone_model,
     build_radial_travel_model,
     build_recharge_mound_model,
     build_recovery_model,
     build_small_watershed_model,
+    build_storage_switch_model,
     build_stream_depletion_model,
     build_stream_stage_model,
     build_terzaghi_model,
@@ -142,6 +164,8 @@ from tests.integration.benchmark_models import (
     build_ts_flow_model,
     build_two_aquifer_model,
     read_element_velocities,
+    read_final_heads,
+    read_lake_budget,
     read_rootzone_budget,
     read_subsidence_hydrograph,
     read_vertical_flow,
@@ -1845,3 +1869,286 @@ def test_terzaghi_equivalent_interbeds(tmp_path, benchmark_executables) -> None:
     # One interbed reaches 0.9990 of Ss*b*dh (0.05% finite strain, Tv = 3);
     # IWFM gives 0.9947 for NEQ = 10 (the interbed thins 10x too fast)
     assert final == pytest.approx(case.ultimate_compaction, rel=2e-3)
+
+
+# --- Lakes ----------------------------------------------------------------------
+
+# Lake elevations are read from the lake budget (full precision); heads from
+# GWHeadAll.out (four decimals)
+LAKE_TOL = 1e-6  # ft
+GW_HEAD_TOL = 2e-4  # ft
+
+
+def _run_lake(case: LakeCase, model_dir: Path, exes):  # noqa: ANN001, ANN202
+    _write_and_run(build_lake_model(case), model_dir, exes)
+    return read_lake_budget(model_dir), read_final_heads(model_dir)
+
+
+@pytest.fixture(scope="module", params=["4.0", "5.0"])
+def lake_exchange_run(request, tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = LakeCase(version=request.param)
+    model_dir = tmp_path_factory.mktemp(f"lake_{request.param}") / "Lake"
+    return (case, model_dir, *_run_lake(case, model_dir, benchmark_executables))
+
+
+def test_lake_aquifer_exchange(lake_exchange_run) -> None:  # noqa: ANN001
+    """A lake over an aquifer of the same area, both above the ground:
+    each implicit step takes ``k (1 + 1/S) dt / (1 + k (1 + 1/S) dt)`` of
+    the difference (k = K'/b'), towards the level that conserves
+    ``E + S h``. Both lake versions; lake and aquifer exactly."""
+    case, _model_dir, lake, heads = lake_exchange_run
+    lake_e, head = lake_aquifer_steps(
+        case.lake_elevation, case.head, case.leakance, case.storativity, 1.0, case.days
+    )
+    np.testing.assert_allclose(lake["SURFACE_ELEV"].to_numpy(), lake_e, atol=LAKE_TOL)
+    np.testing.assert_allclose(heads[1:], np.tile(head[:, None], heads.shape[1]), atol=GW_HEAD_TOL)
+
+
+def test_lake_and_gw_budgets_agree(lake_exchange_run) -> None:  # noqa: ANN001
+    """The lake loses what the aquifer gains, and the lake budget closes."""
+    case, model_dir, lake, _heads = lake_exchange_run
+    gw = _gw_budget(model_dir)
+    np.testing.assert_allclose(
+        -lake["GAIN_FRM_GW"].to_numpy(), gw["GAIN_FROM_LAKE"].to_numpy(), rtol=1e-9
+    )
+    stored = lake["BEGIN_STORAGE"] - lake["END_STORAGE"]
+    np.testing.assert_allclose(stored, -lake["GAIN_FRM_GW"], rtol=1e-6)
+    assert lake["BEGIN_STORAGE"].iloc[0] == pytest.approx(
+        case.area * (case.lake_elevation - case.ground), rel=1e-12
+    )
+
+
+def test_lake_aquifer_exchange_converges(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """The time-continuous solution, an exponential: hourly steps come
+    within 0.015 ft (daily steps lag by ~0.19 ft; first order)."""
+    case = LakeCase(time_step="HOUR", days=5)
+    lake, _heads = _run_lake(case, tmp_path / "Lake", benchmark_executables)
+    t = np.arange(1, 5 * 24 + 1) / 24.0
+    s = case.storativity
+    final = (case.lake_elevation + s * case.head) / (1.0 + s)
+    rate = case.leakance * (1.0 + 1.0 / s)
+    exact = final + (case.lake_elevation - case.head) * np.exp(-rate * t) * s / (1.0 + s)
+    assert np.abs(lake["SURFACE_ELEV"].to_numpy() - exact).max() < 0.015
+
+
+def test_perched_lake_drains_to_its_bed(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """With the aquifer below the ground the lake drains at
+    ``k (E - ground)`` whatever the head, towards its bed; the aquifer
+    (unconfined) rises by the water drained over Sy."""
+    case = LakeCase(head=850.0)
+    lake, heads = _run_lake(case, tmp_path / "Lake", benchmark_executables)
+    elev, _out = lake_steps(
+        case.lake_elevation, case.ground, case.leakance, 1.0, [0.0] * case.days, 0.0
+    )
+    np.testing.assert_allclose(lake["SURFACE_ELEV"].to_numpy(), elev, atol=LAKE_TOL)
+    rise = (case.lake_elevation - elev) / case.sy
+    np.testing.assert_allclose(heads[1:, 4], case.head + rise, atol=GW_HEAD_TOL)
+
+
+def test_lake_rain_evaporation_and_drying(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """Rain, then evaporation at the potential rate, from a lake that also
+    drains through its bed, until it dries: evaporation is then limited to
+    the water left (IWFM's ETa), and the lake stays at its bed."""
+    case = LakeCase(
+        head=850.0,
+        bed_k=0.1,
+        lake_elevation=1001.0,
+        precip=(0.1, 0.1, 0.0, 0.0, 0.0, 0.0),
+        et=0.3,
+        days=6,
+    )
+    lake, _heads = _run_lake(case, tmp_path / "Lake", benchmark_executables)
+    elev, _out = lake_steps(
+        case.lake_elevation, case.ground, case.leakance, 1.0, case.precip, case.et
+    )
+    np.testing.assert_allclose(lake["SURFACE_ELEV"].to_numpy(), elev, atol=LAKE_TOL)
+    np.testing.assert_allclose(lake["PRECIP"], np.array(case.precip) * case.area, rtol=1e-12)
+    assert lake["EVAPOTR"].iloc[0] == pytest.approx(case.et * case.area, rel=1e-12)
+    assert 0.0 < lake["EVAPOTR"].iloc[3] < case.et * case.area  # the last of the water
+    assert elev[-1] == case.ground and lake["EVAPOTR"].iloc[-1] == 0.0
+
+
+def test_lake_spills_above_its_maximum_elevation(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """Version 4.0: rain fills the lake to its maximum elevation; from then
+    on the lake stays there and lets out the rain less the bed drainage."""
+    case = LakeCase(
+        head=850.0,
+        bed_k=0.1,
+        lake_elevation=1002.0,
+        precip=(1.0,) * 6,
+        days=6,
+        max_elevation=1003.5,
+    )
+    lake, _heads = _run_lake(case, tmp_path / "Lake", benchmark_executables)
+    elev, out = lake_steps(
+        case.lake_elevation,
+        case.ground,
+        case.leakance,
+        1.0,
+        case.precip,
+        0.0,
+        max_elev=case.max_elevation,
+    )
+    np.testing.assert_allclose(lake["SURFACE_ELEV"].to_numpy(), elev, atol=LAKE_TOL)
+    np.testing.assert_allclose(lake["OUTFLOW"].to_numpy(), out * case.area, rtol=1e-9, atol=1e-3)
+    assert lake["OUTFLOW"].iloc[-1] == pytest.approx(
+        case.area * (1.0 - case.leakance * (case.max_elevation - case.ground)), rel=1e-9
+    )
+
+
+@pytest.mark.parametrize("step", ["DAY", "HOUR"])
+def test_lake_outflow_rating_v50(tmp_path, benchmark_executables, step) -> None:  # noqa: ANN001
+    """Version 5.0: a linear outflow rating ``Q = a (E - E1)`` makes the
+    lake a linear reservoir under steady rain (with bed drainage); IWFM
+    takes the outflow implicitly, so each step is exact."""
+    a = 2.0e6  # cu.ft/day per ft
+    case = LakeCase(
+        version="5.0",
+        head=850.0,
+        bed_k=0.1,
+        lake_elevation=1002.0,
+        precip=(1.0,) * 4,
+        days=4,
+        rating_elevations=(1002.0, 1010.0),
+        rating_flows=(0.0, 8.0 * a),
+        time_step=step,
+    )
+    lake, _heads = _run_lake(case, tmp_path / "Lake", benchmark_executables)
+    per_day = 24 if step == "HOUR" else 1
+    elev, out = lake_steps(
+        case.lake_elevation,
+        case.ground,
+        case.leakance,
+        1.0 / per_day,
+        np.repeat(case.precip, per_day),
+        0.0,
+        outflow_coeff=a / case.area,
+        outflow_elev=1002.0,
+    )
+    np.testing.assert_allclose(lake["SURFACE_ELEV"].to_numpy(), elev, atol=LAKE_TOL)
+    np.testing.assert_allclose(lake["OUTFLOW"].to_numpy(), out * case.area, rtol=1e-6)
+
+
+# --- Groundwater storage, mesh convergence ---------------------------------------
+
+
+@pytest.mark.parametrize("ss", [1.0e-4, 2.0e-3], ids=["confined-then-unconfined", "capped-at-Sy"])
+def test_storage_switches_at_the_layer_top(tmp_path, benchmark_executables, ss) -> None:  # noqa: ANN001
+    """Uniform pumping from a closed aquifer: the head falls at w / (Ss b)
+    while above the layer top and at w / Sy below it, exactly (a step
+    crosses the top). IWFM caps Ss b at Sy (second case: the slope is
+    w / Sy throughout)."""
+    case = StorageSwitchCase(ss=ss)
+    model_dir = _write_and_run(
+        build_storage_switch_model(case), tmp_path / "Switch", benchmark_executables
+    )
+    heads = read_final_heads(model_dir)
+    exact = case.exact(np.arange(heads.shape[0]))
+    np.testing.assert_allclose(heads, np.tile(exact[:, None], heads.shape[1]), atol=GW_HEAD_TOL)
+
+
+def test_manufactured_solution_converges_second_order(tmp_path, benchmark_executables) -> None:  # noqa: ANN001
+    """Method of manufactured solutions: steady head
+    ``h0 + A sin(pi x/L) sin(pi y/L)`` under the recharge it needs; the
+    largest nodal error falls 4x each time the mesh spacing halves
+    (second order; 0.13, 0.032, 0.008 ft for 8, 16, 32 elements a side)."""
+    errors = []
+    for n in (8, 16, 32):
+        case = ManufacturedCase(n=n)
+        model = build_manufactured_model(case)
+        model_dir = _write_and_run(model, tmp_path / f"MMS{n}", benchmark_executables)
+        heads = read_final_heads(model_dir)[-1]
+        nodes = [model.mesh.nodes[i] for i in sorted(model.mesh.nodes)]
+        exact = case.head(np.array([nd.x for nd in nodes]), np.array([nd.y for nd in nodes]))
+        errors.append(np.abs(heads - exact).max())
+    ratios = [errors[0] / errors[1], errors[1] / errors[2]]
+    assert all(3.6 < r < 4.4 for r in ratios), (errors, ratios)
+    assert errors[-1] < 0.01
+
+
+# --- Root zone drainage, small watershed baseflow --------------------------------
+
+DRAIN_THETA0 = 0.40
+
+
+def _drainage_case(step: str) -> NativeRootZoneCase:
+    return NativeRootZoneCase(
+        initial_moisture=(DRAIN_THETA0,) * 4,
+        precip=(),
+        et=0.0,
+        k_sat=0.1,
+        days=30,
+        time_step=step,
+    )
+
+
+@pytest.fixture(scope="module", params=["DAY", "HOUR"])
+def drainage_run(request, tmp_path_factory, benchmark_executables):  # noqa: ANN001, ANN201
+    case = _drainage_case(request.param)
+    model_dir = tmp_path_factory.mktemp(f"drain_{request.param}") / "Drain"
+    _write_and_run(build_native_rootzone_model(case), model_dir, benchmark_executables)
+    df = read_rootzone_budget(model_dir)[-1]
+    theta = df["NRV_END_STOR"].to_numpy() / (4.0 * case.element_area * case.root_depth)
+    return request.param, case, theta, df
+
+
+def test_rootzone_gravity_drainage_steps(drainage_run) -> None:  # noqa: ANN001
+    """A wet root zone drains by gravity (no rain or ET): IWFM's implicit
+    step ``theta' + (dt/D) K(theta') = theta``, with the build's Campbell
+    conductivity (IWFM 2026.0.1848: KNOWN_IWFM_BUGS["fast-exp-kunsat"]),
+    to the root zone solver's tolerance."""
+    step, case, theta, df = drainage_run
+    dt = 1.0 / 24.0 if step == "HOUR" else 1.0
+    args = (DRAIN_THETA0, case.k_sat, case.porosity, case.pore_size_index, case.root_depth, dt)
+    exact = campbell_drainage_steps(*args, len(theta))
+    fast = campbell_drainage_steps(*args, len(theta), fast=True)
+    err = min(np.abs(theta - exact).max(), np.abs(theta - fast).max())
+    assert err < 1e-7
+    perc = df["NRV_PERC"].to_numpy() / (4.0 * case.element_area * case.root_depth)
+    np.testing.assert_allclose(perc, -np.diff(np.concatenate([[DRAIN_THETA0], theta])), atol=1e-9)
+
+
+@known_iwfm_bug("fast-exp-kunsat")
+def test_rootzone_gravity_drainage_campbell(drainage_run) -> None:  # noqa: ANN001
+    """Hourly steps follow the closed-form Campbell drainage within 0.5%
+    of the moisture lost in 30 days (IWFM 2026.0.1848's conductivity is
+    up to 6% high: 1.4%)."""
+    step, case, theta, _df = drainage_run
+    if step != "HOUR":
+        pytest.skip("hourly steps only")
+    t = np.arange(1, len(theta) + 1) / 24.0
+    exact = campbell_drainage(
+        t, DRAIN_THETA0, case.k_sat, case.porosity, case.pore_size_index, case.root_depth
+    )
+    assert np.abs(theta - exact).max() < 0.005 * (DRAIN_THETA0 - exact[-1])
+
+
+@pytest.mark.parametrize("step", ["DAY", "HOUR"])
+def test_small_watershed_baseflow_recession(tmp_path, benchmark_executables, step) -> None:  # noqa: ANN001
+    """A small watershed's aquifer (initial storage 1 ft, no recharge)
+    drains as a linear reservoir, baseflow ``c S`` taken from the storage
+    at the start of each step (explicit): ``S_n = S0 (1 - c dt)^n``,
+    within 0.5% of ``S0 exp(-c t)`` with hourly steps."""
+    from pyiwfm.components.small_watershed import WatershedGWNode
+
+    case = NativeRootZoneCase(precip=(), days=20, water_table=900.0, time_step=step)
+    model = build_small_watershed_model(case)
+    ws = model.small_watersheds.watersheds[1]
+    # baseflow to a node on the model boundary (IWFM requires it)
+    ws.gw_nodes = [WatershedGWNode(gw_node_id=1, is_baseflow=True, layer=1)]
+    ws.initial_gw_storage, ws.baseflow_coeff = 1.0, 0.1
+    model_dir = tmp_path / "SWShed"
+    result = write_model(model, model_dir, stream_version="4.0")
+    assert not result.errors, result.errors
+    set_benchmark_gw_outputs(model_dir)
+    run_model(model_dir, benchmark_executables)
+    sw = BudgetReader(model_dir / "Results" / "SWShedBud.hdf").get_dataframe(0)
+    dt = 1.0 / 24.0 if step == "HOUR" else 1.0
+    n = np.arange(1, len(sw) + 1)
+    store = sw["GW_END_STOR"].to_numpy() / ws.area
+    np.testing.assert_allclose(store, (1.0 - ws.baseflow_coeff * dt) ** n, rtol=1e-9)
+    np.testing.assert_allclose(sw["BASEFLOW"], sw["GW_BEGIN_STOR"] - sw["GW_END_STOR"], rtol=1e-9)
+    np.testing.assert_allclose(sw["TOTAL_GW_INFLOW"], sw["BASEFLOW"], rtol=1e-12)
+    if step == "HOUR":
+        exact = np.exp(-ws.baseflow_coeff * n * dt)
+        assert np.abs(store / exact - 1.0).max() < 0.005

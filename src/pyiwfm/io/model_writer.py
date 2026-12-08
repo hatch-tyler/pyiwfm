@@ -487,6 +487,9 @@ class CompleteModelWriter:
             # The preprocessor's stream file layout must match the stream
             # main file's version (v5.0 has no rating tables)
             stream_version=self.config.stream_version,
+            # IWFM stops unless the preprocessor's lake file has the version
+            # of the simulation's lake main file
+            lake_version=self.config.lake_version,
         )
 
         # Handle nodes/elements/stratigraphy in different dirs than PP main

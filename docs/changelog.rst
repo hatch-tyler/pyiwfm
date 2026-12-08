@@ -9,6 +9,45 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 ------------
 
+Added
+~~~~~
+
+- **Eleven more verification benchmarks**, run against IWFM 2026.0.1848
+  and the IWFM fork (2bf9da9); every one agrees with its analytical
+  solution on both builds, to round-off where IWFM's time stepping is
+  exact for the problem:
+
+  - Lakes (v4.0 and v5.0, built in Python): lake-aquifer exchange through
+    the bed (two linear reservoirs), a perched lake draining to its bed,
+    rain, evaporation and drying, spill above the v4.0 maximum elevation,
+    and a v5.0 linear outflow rating (a linear reservoir).
+  - Confined to unconfined storage under uniform pumping (IWFM caps the
+    confined storage ``Ss b`` at Sy).
+  - Method of manufactured solutions: second-order convergence of the
+    steady head with mesh spacing.
+  - Campbell gravity drainage of the root zone (closed form; IWFM
+    2026.0.1848's fast exp makes it 1.4% off, the known
+    ``fast-exp-kunsat`` bug).
+  - Linear-reservoir recession of a small watershed's aquifer.
+
+Fixed
+~~~~~
+
+- **Lake files of a model built in Python run in IWFM.** The preprocessor
+  lake file always said ``#4.0`` (IWFM stops unless it matches the
+  simulation's lake version); v4.0 lakes got no maximum lake elevation
+  file (``LakeComponentWriter`` now writes one record of each lake's
+  ``max_elevation``); the v5.0 lake main file was written in a layout
+  IWFM cannot read (rating-table factors before the lake parameters, a
+  rating-point count among them). It now follows DWR's template, and a
+  v5.0 lake without an outflow rating table is an error.
+- **Lake bed conductivity and thickness keep their digits** (they were
+  written with one decimal: 0.04 became 0.0).
+- **The v5.0 lake main file is read as IWFM reads it**: no maximum
+  elevation file line and no ICHLMAX column (the reader shifted every
+  value by one line and lost the lake parameters). Outflow rating tables
+  are kept on each ``Lake`` when a model is loaded.
+
 [2.0.0b1] - 2026-12-03
 ----------------------
 
