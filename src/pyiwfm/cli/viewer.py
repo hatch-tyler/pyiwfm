@@ -88,11 +88,29 @@ def add_viewer_parser(subparsers: argparse._SubParsersAction) -> None:  # type: 
         help="Force rebuild of SQLite cache on startup",
     )
     p.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "Directory to write cache files to. Overrides the PYIWFM_CACHE_DIR "
+            "env var and the default <results-dir>/pyiwfm_cache/ location."
+        ),
+    )
+    p.add_argument(
         "--observations",
         nargs="+",
         type=Path,
         metavar="PATH",
         help="Observation files (.smp, .csv) or directories to scan and load at startup",
+    )
+    p.add_argument(
+        "--allow-partial-load",
+        action="store_true",
+        help=(
+            "Continue starting the viewer even if some IWFM components fail to "
+            "parse. Default is to fail fast with a single error report."
+        ),
     )
 
     p.set_defaults(func=run_viewer)
@@ -124,14 +142,16 @@ def run_viewer(args: argparse.Namespace) -> int:
     logger.info("Model directory: %s", model_dir)
 
     try:
-        from pyiwfm.cli._model_loader import load_model
+        from pyiwfm.cli._model_loader import load_model, warn_if_partial_load
 
         logger.info("Loading IWFM model...")
         model = load_model(
             model_dir,
             preprocessor_file=args.preprocessor,
             simulation_file=args.simulation,
+            allow_partial_load=getattr(args, "allow_partial_load", False),
         )
+        warn_if_partial_load(model)
         logger.info("Model loaded: %s", model.name)
         logger.info("  Nodes: %d", model.n_nodes)
         logger.info("  Elements: %d", model.n_elements)
@@ -179,6 +199,7 @@ def run_viewer(args: argparse.Namespace) -> int:
             crs=args.crs,
             no_cache=getattr(args, "no_cache", False),
             rebuild_cache=getattr(args, "rebuild_cache", False),
+            cache_dir=getattr(args, "cache_dir", None),
             observation_paths=getattr(args, "observations", None),
         )
 

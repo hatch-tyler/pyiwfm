@@ -464,9 +464,9 @@ def plot_scalar_field(
         fig = ax.get_figure()  # type: ignore[assignment]
 
     if vmin is None:
-        vmin = values.min()
+        vmin = np.min(values)
     if vmax is None:
-        vmax = values.max()
+        vmax = np.max(values)
 
     norm = mcolors.Normalize(vmin=vmin, vmax=vmax)
 

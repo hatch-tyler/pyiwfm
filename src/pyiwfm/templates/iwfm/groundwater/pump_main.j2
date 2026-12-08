@@ -14,3 +14,7 @@ C-------------------------------------------------------------------------------
           {{ elem_pump_file | pad_right(40) }} / ELEMPUMPFL
           {{ ts_pumping_file | pad_right(40) }} / PUMPFL
           {{ pump_output_file | pad_right(40) }} / PUMPOUTFL
+{% if pump_dist_option is not none %}
+          {{ pump_dist_option | string | pad_right(40) }} / PUMPDIST  (0: latest heads, 1: start of time step, 2: read PUMPDISTFL)
+          {{ pump_dist_file | pad_right(40) }} / PUMPDISTFL
+{% endif %}

@@ -106,7 +106,8 @@ def compute_residuals(
                         row[key] = val
             rows.append(row)
 
-    return pd.DataFrame(rows)
+    frame: pd.DataFrame = pd.DataFrame(rows)
+    return frame
 
 
 def mean_residuals(df: pd.DataFrame) -> pd.DataFrame:

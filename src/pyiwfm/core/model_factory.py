@@ -15,8 +15,8 @@ if TYPE_CHECKING:
     from pyiwfm.components.stream import AppStream
     from pyiwfm.core.mesh import AppGrid
     from pyiwfm.core.model import IWFMModel
+    from pyiwfm.io.binary import PreprocessorBinaryData
     from pyiwfm.io.groundwater import KhAnomalyEntry
-    from pyiwfm.io.preprocessor_binary import PreprocessorBinaryData
 
 
 def build_reaches_from_node_reach_ids(stream: AppStream) -> None:
@@ -215,7 +215,7 @@ def apply_parametric_subsidence(
     """
     import numpy as np
 
-    from pyiwfm.io.gw_subsidence import SubsidenceNodeParams
+    from pyiwfm.io.groundwater.subsidence import SubsidenceNodeParams
     from pyiwfm.io.parametric_grid import ParamElement, ParametricGrid, ParamNode
 
     node_ids = sorted(mesh.nodes.keys())
@@ -303,25 +303,54 @@ def binary_data_to_model(
     Builds Node, Element, Subregion, Stratigraphy, AppStream, and AppLake
     objects from the raw arrays in *data*.
     """
+    import numpy as np
+
     from pyiwfm.core.mesh import AppGrid, Element, Node, Subregion
     from pyiwfm.core.model import IWFMModel
     from pyiwfm.core.stratigraphy import Stratigraphy
 
+    # The binary stores cross references as 1-based indices; the user IDs are
+    # in the per-node / per-element records.  Fall back to 1..n when those
+    # records are absent.
+    def _ids(records: object, n: int) -> list[int]:
+        try:
+            recs = list(records)  # type: ignore[call-overload]
+        except TypeError:
+            recs = []
+        if len(recs) == n:
+            try:
+                return [int(r.id) for r in recs]
+            except (TypeError, ValueError, AttributeError):
+                pass
+        return list(range(1, n + 1))
+
+    node_ids = _ids(data.app_nodes, data.n_nodes)
+    elem_ids = _ids(data.app_elements, data.n_elements)
+
+    def _node_id(idx: int) -> int:
+        return node_ids[idx - 1] if 1 <= idx <= len(node_ids) else idx
+
+    def _elem_id(idx: int) -> int:
+        return elem_ids[idx - 1] if 1 <= idx <= len(elem_ids) else idx
+
     # -- Mesh: Nodes -------------------------------------------------------
     nodes: dict[int, Node] = {}
     for i in range(data.n_nodes):
-        nid = i + 1  # 1-based
+        nid = node_ids[i]
         nodes[nid] = Node(id=nid, x=float(data.x[i]), y=float(data.y[i]))
 
     # -- Mesh: Elements ----------------------------------------------------
-    max_nv = int(data.n_vertex.max()) if data.n_elements > 0 else 4
-    vertex_2d = data.vertex.reshape((max_nv, data.n_elements), order="F").T
+    # IWFM writes Vertex(4, NElements) in column-major order.
+    n_slots = 4
+    if data.n_elements > 0 and data.vertex.size != 4 * data.n_elements:
+        n_slots = data.vertex.size // data.n_elements
+    vertex_2d = data.vertex.reshape((n_slots, data.n_elements), order="F").T
 
     elements: dict[int, Element] = {}
     for i in range(data.n_elements):
-        eid = i + 1
+        eid = elem_ids[i]
         nv = int(data.n_vertex[i])
-        verts = tuple(int(vertex_2d[i, j]) for j in range(nv) if vertex_2d[i, j] != 0)
+        verts = tuple(_node_id(int(vertex_2d[i, j])) for j in range(nv) if vertex_2d[i, j] != 0)
         sub_id = int(data.app_elements[i].subregion) if i < len(data.app_elements) else 0
         elements[eid] = Element(id=eid, vertices=verts, subregion=sub_id)
 
@@ -364,21 +393,41 @@ def binary_data_to_model(
 
         stream = AppStream()
         gw_conn = data.stream_gw_connector
-        for sn_id in range(1, data.streams.n_stream_nodes + 1):
-            gw_node: int | None = None
-            if sn_id <= gw_conn.n_stream_nodes:
-                gw_node = int(gw_conn.gw_nodes[sn_id - 1])
-                if gw_node <= 0:
-                    gw_node = None
-            stream.add_node(StrmNode(id=sn_id, x=0.0, y=0.0, gw_node=gw_node))
-
         sd3 = data.streams
+        strm_ids_arr = getattr(sd3, "node_ids", None)
+        if isinstance(strm_ids_arr, np.ndarray) and strm_ids_arr.size == sd3.n_stream_nodes:
+            strm_ids = [int(v) for v in strm_ids_arr]
+        else:
+            strm_ids = list(range(1, sd3.n_stream_nodes + 1))
+        bottoms = getattr(sd3, "node_bottom_elevs", None)
+        for k, sn_id in enumerate(strm_ids):
+            gw_node: int | None = None
+            if k < gw_conn.n_stream_nodes:
+                gw_idx = int(gw_conn.gw_nodes[k])
+                gw_node = _node_id(gw_idx) if gw_idx > 0 else None
+            node = StrmNode(id=sn_id, x=0.0, y=0.0, gw_node=gw_node)
+            if isinstance(bottoms, np.ndarray) and k < bottoms.size and np.isfinite(bottoms[k]):
+                node.bottom_elev = float(bottoms[k])
+            stream.add_node(node)
+
+        up_idx_arr = getattr(sd3, "reach_upstream_node_indices", None)
+        dn_idx_arr = getattr(sd3, "reach_downstream_node_indices", None)
+        have_idx = (
+            isinstance(up_idx_arr, np.ndarray)
+            and isinstance(dn_idx_arr, np.ndarray)
+            and up_idx_arr.size == sd3.n_reaches
+            and dn_idx_arr.size == sd3.n_reaches
+        )
         for i in range(sd3.n_reaches):
             rid = int(sd3.reach_ids[i])
             rname = sd3.reach_names[i] if i < len(sd3.reach_names) else ""
             up = int(sd3.reach_upstream_nodes[i])
             dn = int(sd3.reach_downstream_nodes[i])
-            reach_nodes = list(range(up, dn + 1))
+            if have_idx:
+                assert up_idx_arr is not None and dn_idx_arr is not None
+                reach_nodes = strm_ids[int(up_idx_arr[i]) - 1 : int(dn_idx_arr[i])]
+            else:
+                reach_nodes = list(range(up, dn + 1))
             stream.add_reach(
                 StrmReach(
                     id=rid,
@@ -402,15 +451,18 @@ def binary_data_to_model(
         ld = data.lakes
         for i in range(ld.n_lakes):
             lid = int(ld.lake_ids[i])
-            elem_ids = [int(e) for e in ld.lake_elements[i]] if i < len(ld.lake_elements) else []
+            # Lake elements are stored as element indices
+            lake_elems = (
+                [_elem_id(int(e)) for e in ld.lake_elements[i]] if i < len(ld.lake_elements) else []
+            )
             lake = Lake(
                 id=lid,
                 name=ld.lake_names[i] if i < len(ld.lake_names) else f"Lake {lid}",
                 max_elevation=float(ld.lake_max_elevations[i]),
-                elements=elem_ids,
+                elements=lake_elems,
             )
             lakes.add_lake(lake)
-            for eid in elem_ids:
+            for eid in lake_elems:
                 lakes.add_lake_element(LakeElement(element_id=eid, lake_id=lid))
         model.lakes = lakes
 

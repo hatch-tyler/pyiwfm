@@ -1,0 +1,70 @@
+C*******************************************************************************
+C
+C                  INTEGRATED WATER FLOW MODEL (IWFM)
+C
+C*******************************************************************************
+C
+C                   INITIAL SOLUTE CONCENTRATIONS DATA FILE
+C                          Transport Component
+C               
+C
+C             Project:  IWFM Public Release
+C                       California Department of Water Resources
+C                       October, 2026
+C             Filename: InitialConc.dat
+C
+C
+C*******************************************************************************
+C                          File Description
+C
+C   This data file contains the initial concentration data or related
+C   file names for the simulating of groundwater solute transport.  
+C
+C*******************************************************************************
+C                  Initial Concentration for Solute Transport
+C
+C  ICOPT ; Option to specify initial concentrations 
+C           * Enter 1: Set initial concentration as a constant value for each layer  
+C                   2: Set initial concentration at every groundwater node  
+C  FCONC ; Conversion factor for initial concentrations
+C
+C-------------------------------------------------------------------------------
+C    VALUE                  DESCRIPTION
+C-------------------------------------------------------------------------------
+     1                      / ICOPT
+     1.0                    / FCONC            
+C*******************************************************************************
+C     OPTION 1 - SPECIFY INITIAL CONCENTRATION AS A CONSTANT AT EACH LAYER
+C*******************************************************************************
+C
+C  List initial concentration for each layer; skip if option 2 is used
+C
+C   IDLYR ; Aquifer layer
+C   C0    ; Initial concentration; [M/L^3]
+C
+C-------------------------------------------------------------------------------
+C   IDLYR          C0              
+C-------------------------------------------------------------------------------
+       1          0.000         
+       2          0.000         
+C*******************************************************************************
+C     OPTION 2 - SPECIFY INITIAL CONCENTRATION AT EACH NODE AND LAYER
+C*******************************************************************************
+C
+C   List initial concentration at each node and layer; skip if option 1 is used
+C
+C   IDNODE ; Groundwater node number
+C   C0     ; Initial concentration; [M/L^3]
+C
+C-------------------------------------------------------------------------------
+C                           Layer  1
+C                           Layer  2
+C                              .
+C                              .
+C                           Layer  NL
+C
+C                   Initial Concentration     
+C   IDNODE                   C0              
+C-------------------------------------------------------------------------------
+*
+*

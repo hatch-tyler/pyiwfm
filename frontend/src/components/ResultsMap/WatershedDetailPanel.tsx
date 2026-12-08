@@ -36,7 +36,7 @@ export function WatershedDetailPanel({ watershed, onClose }: WatershedDetailPane
       open={true}
       onClose={onClose}
       variant="persistent"
-      sx={{ '& .MuiDrawer-paper': { width: 380, pt: 1 } }}
+      sx={{ '& .MuiDrawer-paper': { width: { xs: '100%', sm: 380 }, pt: 1 } }}
     >
       {/* Header — forest green */}
       <Box sx={{

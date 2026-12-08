@@ -13,7 +13,7 @@ import IconButton from '@mui/material/IconButton';
 import CloseIcon from '@mui/icons-material/Close';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { ReachProfileData, StreamNodeRatingData } from '../../api/client';
 import { fetchStreamNodeRating } from '../../api/client';
 
@@ -101,7 +101,7 @@ export function ReachProfileChart({ data, onClose }: ReachProfileChartProps) {
         bottom: 0,
         left: 0,
         right: 280,
-        height: ratingData ? 350 : 280,
+        height: ratingData ? { xs: 260, md: 350 } : { xs: 220, md: 280 },
         display: 'flex',
         flexDirection: 'column',
         zIndex: 10,

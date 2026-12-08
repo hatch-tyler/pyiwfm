@@ -19,19 +19,19 @@ from pyiwfm.core.model import IWFMModel
 from pyiwfm.core.stratigraphy import Stratigraphy
 
 # Import writers and configs
-from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig, write_gw_component
-from pyiwfm.io.lake_writer import LakeComponentWriter, LakeWriterConfig, write_lake_component
-from pyiwfm.io.rootzone_writer import (
+from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig, write_gw_component
+from pyiwfm.io.lakes.writer import LakeComponentWriter, LakeWriterConfig, write_lake_component
+from pyiwfm.io.rootzone.writer import (
     RootZoneComponentWriter,
     RootZoneWriterConfig,
     write_rootzone_component,
 )
-from pyiwfm.io.simulation_writer import (
+from pyiwfm.io.simulation.writer import (
     SimulationMainConfig,
     SimulationMainWriter,
     write_simulation_main,
 )
-from pyiwfm.io.stream_writer import (
+from pyiwfm.io.streams.writer import (
     StreamComponentWriter,
     StreamWriterConfig,
     write_stream_component,
@@ -190,11 +190,12 @@ class TestGWComponentWriter:
         output_path = writer.write_main()
         content = output_path.read_text()
 
-        # Check for aquifer parameter headers
+        # IWFM's layout: one FX FKH FS FN FV FL line, time units with a count
         assert "Aquifer Parameter Data" in content
-        assert "FACTHK" in content  # Kh conversion factor
+        assert "\n  1.0      1.0      1.0      1.0      1.0      1.0\n" in content
+        assert "1DAY                    / TUNITKH" in content
         assert "Initial Groundwater Heads" in content
-        assert "FACTHINI" in content  # Initial head conversion factor
+        assert "/ FACTHP" in content  # Initial head conversion factor
 
 
 # =============================================================================
@@ -456,7 +457,7 @@ class TestRootZoneComponentWriter:
         data_lines = [
             line
             for line in lines
-            if line.strip().startswith(("1", "2", "3", "4")) and "0.20" in line
+            if line.strip().startswith(("1", "2", "3", "4")) and "0.2" in line.split()
         ]  # Default field capacity
         assert len(data_lines) >= 4  # At least 4 elements
 

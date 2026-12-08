@@ -15,7 +15,7 @@ Modules
     is IWFM's standard observation file with bore ID, date/time, value,
     and optional exclusion flags.
 
-``pyiwfm.io.simulation_messages``
+``pyiwfm.io.simulation.messages``
     Parse ``SimulationMessages.out`` to extract warnings, errors, and
     their spatial locations (node, element, reach, layer IDs via regex).
 
@@ -92,9 +92,17 @@ CLI Commands
    # Model mode with multi-layer target processing
    pyiwfm iwfm2obs --model C2VSimFG.in \
        --obs-gw gw_obs.smp --output-gw gw_out.smp \
-       --well-spec obs_wells.txt \
+       --well-spec obs_wells.txt --well-factxy 3.28084 \
        --multilayer-out GW_MultiLayer.out \
        --multilayer-ins GWHMultiLayer.ins
+
+   # GW hydrographs from a ResultsExtract run instead of the GW main file's
+   pyiwfm iwfm2obs --model C2VSimFG.in --obs-gw gw_obs.smp --output-gw gw_out.smp \
+       --results-extract-gw ResultsExtract_GW.in
+
+   # Run an IWFM2OBS input file (iwfm2obs_template.in format); relative
+   # paths are taken from the current directory, as IWFM2OBS takes them
+   pyiwfm iwfm2obs --config iwfm2obs.in
 
    # Compute typical hydrographs
    pyiwfm calctyphyd --water-levels wl.smp --weights weights.txt --output typhyd.smp
@@ -105,4 +113,82 @@ CLI Commands
    # Deduplicate per-layer SMP output (strip %N suffixes)
    pyiwfm iwfm2obs --deduplicate-smp GW_OUT.smp --output GW_OUT_dedup.smp
 
+Hydrographs are matched to observations by NAME. A well printed in several
+layers has one hydrograph line per layer with the same NAME, as the IWFM
+fork's IWFM2OBS expects (the former ``NAME%1``, ``NAME%2`` naming still
+works); its series are ``NAME%k``. With ``--well-spec``, the heads of each
+listed well are averaged over the layers it screens, weighted by
+transmissivity. The grid, stratigraphy and Kh come from the simulation,
+and every layer with a weight needs a hydrograph. The well file has one
+header line, then ``NAME X Y ELEMENT BOS TOS LAYER`` per well. X and Y
+are multiplied by ``--well-factxy`` (or the input file's FACTXY; with the
+former layout, the node file's FACT). LAYER is ``-1`` to use the screen or
+``k`` for layer ``k`` only. Subsidence hydrographs of one name are summed
+over the layers. Simulated values are dated by their time stamp in the
+hydrograph file (``09/30/1974_24:00`` is 09/30/1974). On C2VSimFG, pyiwfm's
+multi-layer heads agree with the IWFM fork's IWFM2OBS at all 820,672
+observation times both write.
+
 See the :doc:`/tutorials/calibration` tutorial for a complete walkthrough.
+
+Performance
+-----------
+
+The calibration pipeline runs once per PEST iteration, so its speed is
+the wall-clock bottleneck for parameter-estimation runs that drive the
+model 50–500 times.
+
+The Python implementations in ``calibration/iwfm2obs.py``,
+``calibration/results_extraction.py``, and
+``calibration/headall_extraction.py`` were vectorised in v2.0.0a2:
+
+- **FE interpolation per timestep** — the inner per-layer loop
+  (``for layer in range(n_layers): np.dot(coeffs, vals)``) was hoisted
+  into a single matrix-vector product (``coeffs @ frame[node_indices, :]``)
+  that computes all layers at once. Typical speedup: **~3× per frame**.
+
+- **Multi-layer aggregation** (``_aggregate_layers``) — the per-timestep
+  loop over (n_times) timesteps applying T-weighted averaging or
+  layer-summation was replaced with a single broadcasted numpy
+  expression. Typical speedup on a 365-timestep × 4-layer workload:
+  **~80× on the aggregation pass alone**.
+
+- **Composite-head computation** (``iwfm2obs_from_model``) — the
+  triple-nested loop building per-(timestep, layer) Python work was
+  replaced with one batched matrix-vector product per well. Typical
+  speedup: **~5×**.
+
+- **T-weighted layer-weight computation** (``compute_multilayer_weights``)
+  — the per-layer dict-build for FE interpolation of layer top/bottom
+  elevations and hydraulic conductivity was replaced with array slicing
+  + matrix-vector products. Typical speedup: **~2-3×**.
+
+Three engines are available for the FE-interpolation hot path
+(``ResultsExtractor.extract`` and ``HeadAllExtractor.extract``):
+
+1. **Pure-numpy (default)** — vectorised across layers per spec; ships
+   with every pyiwfm install, no extra deps. Fast enough for typical
+   PEST-iteration workloads (10–100 locations).
+
+2. **Numba JIT** — install with ``pip install pyiwfm[fast-calib]``.
+   Triggers a ~80ms one-time JIT compile on first call (cached in
+   ``~/.numba/`` for future runs), then closes most of the gap to
+   the Fortran reference implementation. Benchmarks on a synthetic
+   5,000-location workload: pure-numpy 32 ms/frame, Numba 78 μs/frame
+   — about **400× faster**. Recommended for >1,000-location runs
+   (e.g. InSAR-pixel subsidence calibration).
+
+3. **Fortran subprocess** — ``ResultsExtract.exe`` from the IWFM
+   distribution wrapped via ``calibration.results_extraction.FortranBackend``.
+   Use when the .exe is already on PATH and the workload is so heavy
+   that even Numba's per-call setup cost matters (10k+ locations,
+   3650+ timesteps). Black-box reference implementation; pyiwfm
+   parses its output and presents the same ``ExtractionResult`` shape.
+
+Engine selection at runtime: ``calibration.results_extraction`` and
+``calibration.headall_extraction`` automatically use the Numba kernel
+when the ``fast-calib`` extra is installed; no code change is needed.
+The selected engine is logged at INFO level via the
+``pyiwfm.calibration._kernels`` logger when the kernel first loads.
+``FortranBackend`` is a separate class that callers instantiate
+explicitly when they want it.

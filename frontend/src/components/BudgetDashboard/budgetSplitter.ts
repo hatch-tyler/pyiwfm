@@ -64,6 +64,84 @@ function runningSum(values: number[]): number[] {
   return result;
 }
 
+const BEGIN_TOKENS = new Set(['begin', 'beginning', 'bgn']);
+const END_TOKENS = new Set(['end', 'ending']);
+
+function nameTokens(name: string): string[] {
+  return name.toLowerCase().split(/[\s_.]+/).filter((t) => t.length > 0);
+}
+
+/**
+ * Key shared by the Begin and End column of one storage pair, e.g.
+ * AG_BGN_MS_STOR / AG_END_MS_STOR -> "ag ms stor". Null if the column is
+ * neither a Begin nor an End storage column.
+ */
+function storagePairKey(name: string): { key: string; isBegin: boolean } | null {
+  if (!isStorageColumn(name)) return null;
+  const tokens = nameTokens(name);
+  const isBegin = tokens.some((t) => BEGIN_TOKENS.has(t));
+  const isEnd = tokens.some((t) => END_TOKENS.has(t));
+  if (isBegin === isEnd) return null;
+  const key = tokens.filter((t) => !BEGIN_TOKENS.has(t) && !END_TOKENS.has(t)).join(' ');
+  return { key, isBegin };
+}
+
+/**
+ * Storage Change chart columns ([change, cumulative change], the dual-axis
+ * layout of the 'storage' chart kind) from any number of Begin/End storage
+ * pairs. IWFM 2026 root zone budgets carry several pairs per land use
+ * (soil moisture and pond storage); the change is End - Begin summed over
+ * all pairs. Falls back to an explicit "change" column.
+ */
+export function storageChangeColumns(storageCols: BudgetColumnData[]): BudgetColumnData[] {
+  if (storageCols.length === 0) return [];
+  const begins: Record<string, BudgetColumnData> = {};
+  const ends: Record<string, BudgetColumnData> = {};
+  for (const col of storageCols) {
+    const pk = storagePairKey(col.name);
+    if (!pk) continue;
+    if (pk.isBegin) begins[pk.key] = col;
+    else ends[pk.key] = col;
+  }
+  const units = storageCols[0].units || '';
+  const pairs = Object.keys(begins).filter((k) => ends[k] !== undefined);
+  if (pairs.length > 0) {
+    const n = begins[pairs[0]].values.length;
+    const delta = new Array<number>(n).fill(0);
+    for (const k of pairs) {
+      const b = begins[k].values;
+      const e = ends[k].values;
+      for (let i = 0; i < n; i++) delta[i] += (e[i] ?? 0) - (b[i] ?? 0);
+    }
+    return [
+      { name: 'Storage Change', values: delta, units },
+      { name: 'Cumulative Storage Change', values: runningSum(delta), units },
+    ];
+  }
+  const changeCol = storageCols.find((c) => c.name.toLowerCase().includes('change'));
+  if (changeCol) {
+    return [
+      changeCol,
+      { name: 'Cumulative Storage Change', values: runningSum(changeCol.values), units: changeCol.units },
+    ];
+  }
+  return [];
+}
+
+function storageChart(
+  data: BudgetData,
+  storageCols: BudgetColumnData[],
+  title = 'Storage Change',
+): ChartGroup | null {
+  const cols = storageChangeColumns(storageCols);
+  if (cols.length === 0) return null;
+  return {
+    title,
+    data: { location: data.location, times: data.times, columns: cols },
+    chartKind: 'storage',
+  };
+}
+
 /** Detect budget type category from the type string. */
 function detectCategory(budgetType: string): string {
   const l = budgetType.toLowerCase();
@@ -112,43 +190,9 @@ function classifyGW(data: BudgetData): ClassifiedBudget {
     });
   }
 
-  // Storage Change chart (derived from begin/end pair)
-  if (storageCols.length > 0) {
-    const beginCol = storageCols.find((c) => {
-      const l = c.name.toLowerCase();
-      return l.includes('begin') || l.includes('bgn');
-    });
-    const endCol = storageCols.find((c) => c.name.toLowerCase().includes('end'));
-    const changeCol = storageCols.find((c) => c.name.toLowerCase().includes('change'));
-
-    const storageChartCols: BudgetColumnData[] = [];
-    const units = storageCols[0].units || '';
-
-    if (beginCol && endCol) {
-      const deltaValues = endCol.values.map((v, i) => v - beginCol.values[i]);
-      storageChartCols.push({ name: 'Storage Change', values: deltaValues, units });
-      storageChartCols.push({
-        name: 'Cumulative Storage Change',
-        values: runningSum(deltaValues),
-        units,
-      });
-    } else if (changeCol) {
-      storageChartCols.push(changeCol);
-      storageChartCols.push({
-        name: 'Cumulative Storage Change',
-        values: runningSum(changeCol.values),
-        units: changeCol.units,
-      });
-    }
-
-    if (storageChartCols.length > 0) {
-      charts.push({
-        title: 'Storage Change',
-        data: { location: data.location, times: data.times, columns: storageChartCols },
-        chartKind: 'storage',
-      });
-    }
-  }
+  // Storage Change chart (End - Begin over all storage pairs)
+  const gwStorage = storageChart(data, storageCols);
+  if (gwStorage) charts.push(gwStorage);
 
   // Cumulative Subsidence chart (volumetric, shown as line)
   if (cumSubsidenceCols.length > 0) {
@@ -193,14 +237,14 @@ function classifyByPrefix(data: BudgetData): ClassifiedBudget {
 
     const label = CATEGORY_LABELS[prefix] || prefix;
 
-    // Split into areas vs volumes (filter storage from volumes)
+    // Split into areas vs volumes; storage goes to its own change chart
     const areaCols: BudgetColumnData[] = [];
     const volumeCols: BudgetColumnData[] = [];
+    const storageCols: BudgetColumnData[] = [];
 
     for (const col of prefixCols) {
       if (isStorageColumn(col.name)) {
-        // Filter out storage columns
-        continue;
+        storageCols.push(col);
       } else if (isAreaColumn(col.name)) {
         areaCols.push(col);
       } else {
@@ -215,6 +259,9 @@ function classifyByPrefix(data: BudgetData): ClassifiedBudget {
         chartKind: 'flow',
       });
     }
+
+    const prefixStorage = storageChart(data, storageCols, `${label} Storage Change`);
+    if (prefixStorage) charts.push(prefixStorage);
 
     if (areaCols.length > 0) {
       charts.push({
@@ -257,16 +304,16 @@ function classifyByPrefix(data: BudgetData): ClassifiedBudget {
 
 function classifyUnsaturated(data: BudgetData): ClassifiedBudget {
   const flowCols = data.columns.filter((c) => !isStorageColumn(c.name));
-
-  return {
-    charts: [
-      {
-        title: `${data.location} Unsaturated Zone`,
-        data: { location: data.location, times: data.times, columns: flowCols },
-        chartKind: 'flow',
-      },
-    ],
-  };
+  const charts: ChartGroup[] = [
+    {
+      title: `${data.location} Unsaturated Zone`,
+      data: { location: data.location, times: data.times, columns: flowCols },
+      chartKind: 'flow',
+    },
+  ];
+  const stor = storageChart(data, data.columns.filter((c) => isStorageColumn(c.name)));
+  if (stor) charts.push(stor);
+  return { charts };
 }
 
 // ---------------------------------------------------------------------------
@@ -274,17 +321,20 @@ function classifyUnsaturated(data: BudgetData): ClassifiedBudget {
 // ---------------------------------------------------------------------------
 
 function classifySimple(data: BudgetData, label: string): ClassifiedBudget {
-  // Still filter storage columns if any exist
+  // Storage columns get their own change chart (lakes); flows stay together
   const cols = data.columns.filter((c) => !isStorageColumn(c.name));
-  return {
-    charts: [
-      {
-        title: `${data.location} ${label}`,
-        data: { location: data.location, times: data.times, columns: cols.length > 0 ? cols : data.columns },
-        chartKind: 'flow',
-      },
-    ],
-  };
+  const charts: ChartGroup[] = [
+    {
+      title: `${data.location} ${label}`,
+      data: { location: data.location, times: data.times, columns: cols.length > 0 ? cols : data.columns },
+      chartKind: 'flow',
+    },
+  ];
+  if (cols.length > 0) {
+    const stor = storageChart(data, data.columns.filter((c) => isStorageColumn(c.name)));
+    if (stor) charts.push(stor);
+  }
+  return { charts };
 }
 
 // ---------------------------------------------------------------------------

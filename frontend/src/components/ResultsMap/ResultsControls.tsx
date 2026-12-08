@@ -6,9 +6,9 @@
 
 import { useRef, useState, useCallback, useEffect } from 'react';
 import Box from '@mui/material/Box';
-import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Slider from '@mui/material/Slider';
+import TextField from '@mui/material/TextField';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Checkbox from '@mui/material/Checkbox';
 import Select from '@mui/material/Select';
@@ -19,6 +19,7 @@ import IconButton from '@mui/material/IconButton';
 import Button from '@mui/material/Button';
 import ButtonGroup from '@mui/material/ButtonGroup';
 import Divider from '@mui/material/Divider';
+import Alert from '@mui/material/Alert';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import PauseIcon from '@mui/icons-material/Pause';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
@@ -29,14 +30,17 @@ import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
 import ListIcon from '@mui/icons-material/List';
+import { SidePanel } from '../common/SidePanel';
 import { useViewerStore } from '../../stores/viewerStore';
 import {
   fetchObservations, deleteObservation,
   getExportHeadsCsvUrl, getExportMeshGeoJsonUrl,
   fetchDrawdownRange,
 } from '../../api/client';
-import { BASEMAPS } from './mapStyles';
+import type { RootZoneParamQuantity, RootZoneLandUse } from '../../api/client';
+import { BASEMAPS, RZ_QUANTITY_LABELS } from './mapStyles';
 import { UploadWizard } from '../Observations/UploadWizard';
+import { useTimeline, lastAtOrBefore, formatModelTime } from './timeline';
 
 interface ResultsControlsProps {
   nLayers: number;
@@ -57,11 +61,10 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
     compareMode, comparedLocationIds,
     animationSpeed, observations,
     selectedBasemap,
-    subsidenceTimestep, subsidenceTimes, subsidenceLayer,
-    isSubsidenceAnimating,
+    subsidenceLayer,
     drawdownReferenceTimestep,
     setDrawdownReferenceTimestep, setDrawdownGlobalRange,
-    setHeadTimestep, setHeadLayer,
+    setHeadLayer,
     setAnimationSpeed,
     setShowGWLocations, setShowStreamLocations, setShowSubsidenceLocations,
     setShowTileDrainLocations,
@@ -74,109 +77,63 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
     setCrossSectionMode, setCrossSectionPoints, setCrossSectionData,
     setCompareMode, setComparedLocationIds,
     setSelectedBasemap,
-    setSubsidenceTimestep, setSubsidenceLayer,
-    setIsSubsidenceAnimating,
+    setSubsidenceLayer,
+    transportSummary, showTransportDomains, showTransportSources,
+    showConcentration, showParticlePaths,
+    concentrationTimeIndex, concentrationLayer, concentrationLogScale,
+    concentrationTimes, concentrationNLayers, concentrationUnit,
+    setShowTransportDomains, setShowTransportSources,
+    setShowConcentration, setShowParticlePaths,
+    setConcentrationLayer, setConcentrationLogScale, setConcentrationUnit,
+    setTimelineTime,
+    rzParamQuantity, rzParamLandUse, rzParamIndex, rzParamOptions,
+    setRzParamQuantity, setRzParamLandUse, setRzParamIndex,
   } = useViewerStore();
+  const [showTransportWarnings, setShowTransportWarnings] = useState(false);
 
   const animRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const subsAnimRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
 
+  // One time line for heads, subsidence, concentrations and particle paths
+  const timeline = useTimeline();
+  const nTimes = timeline.times.length;
+  const timesRef = useRef<number[]>(timeline.times);
+  timesRef.current = timeline.times;
+
   const nTimesteps = headTimes.length;
-  const currentTime = headTimes[headTimestep] || '';
   const hasHeads = resultsInfo ? resultsInfo.n_head_timesteps > 0 : false;
   const hasSubsidenceSurface = resultsInfo?.has_subsidence_surface ?? false;
-  const nSubsTimesteps = subsidenceTimes.length;
-  const currentSubsTime = subsidenceTimes[subsidenceTimestep] || '';
   const hasStreams = modelInfo?.has_streams ?? false;
   const hasLakes = (modelInfo?.n_lakes ?? 0) > 0;
 
-  // Format datetime for display
-  const formatTime = (iso: string) => {
-    if (!iso) return '';
-    try {
-      return new Date(iso).toLocaleDateString('en-US', {
-        year: 'numeric', month: 'short', day: 'numeric',
-      });
-    } catch {
-      return iso;
-    }
-  };
+  // Format datetime for display (the time slider's format)
+  const formatTime = (iso: string) => (iso ? formatModelTime(iso) : '');
 
-  // Animation control
+  // Advance the shared time by one step (wrapping), for the animation
+  const stepTimeline = useCallback(() => {
+    const times = timesRef.current;
+    if (times.length === 0) return;
+    const cur = useViewerStore.getState().timelineTime ?? times[0];
+    const i = Math.max(0, lastAtOrBefore(times, cur));
+    setTimelineTime(times[i + 1 >= times.length ? 0 : i + 1]);
+  }, [setTimelineTime]);
+
   const toggleAnimation = useCallback(() => {
-    if (isAnimating) {
-      if (animRef.current) clearInterval(animRef.current);
-      animRef.current = null;
-      setIsAnimating(false);
-    } else {
-      setIsAnimating(true);
-      animRef.current = setInterval(() => {
-        setHeadTimestep(
-          useViewerStore.getState().headTimestep + 1 >= nTimesteps
-            ? 0
-            : useViewerStore.getState().headTimestep + 1
-        );
-      }, animationSpeed);
-    }
-  }, [isAnimating, nTimesteps, setIsAnimating, setHeadTimestep, animationSpeed]);
+    setIsAnimating(!isAnimating);
+  }, [isAnimating, setIsAnimating]);
 
-  // Restart animation interval when speed changes during playback
+  // Run the animation while playing; restart when the speed changes
   useEffect(() => {
     if (!isAnimating) return;
-    if (animRef.current) clearInterval(animRef.current);
-    animRef.current = setInterval(() => {
-      setHeadTimestep(
-        useViewerStore.getState().headTimestep + 1 >= nTimesteps
-          ? 0
-          : useViewerStore.getState().headTimestep + 1
-      );
-    }, animationSpeed);
+    animRef.current = setInterval(stepTimeline, animationSpeed);
     return () => {
       if (animRef.current) clearInterval(animRef.current);
+      animRef.current = null;
     };
-  }, [animationSpeed, isAnimating, nTimesteps, setHeadTimestep]);
+  }, [animationSpeed, isAnimating, stepTimeline]);
 
-  // Subsidence animation control
-  const toggleSubsAnimation = useCallback(() => {
-    if (isSubsidenceAnimating) {
-      if (subsAnimRef.current) clearInterval(subsAnimRef.current);
-      subsAnimRef.current = null;
-      setIsSubsidenceAnimating(false);
-    } else {
-      setIsSubsidenceAnimating(true);
-      subsAnimRef.current = setInterval(() => {
-        setSubsidenceTimestep(
-          useViewerStore.getState().subsidenceTimestep + 1 >= nSubsTimesteps
-            ? 0
-            : useViewerStore.getState().subsidenceTimestep + 1
-        );
-      }, animationSpeed);
-    }
-  }, [isSubsidenceAnimating, nSubsTimesteps, setIsSubsidenceAnimating, setSubsidenceTimestep, animationSpeed]);
-
-  // Restart subsidence animation interval when speed changes
-  useEffect(() => {
-    if (!isSubsidenceAnimating) return;
-    if (subsAnimRef.current) clearInterval(subsAnimRef.current);
-    subsAnimRef.current = setInterval(() => {
-      setSubsidenceTimestep(
-        useViewerStore.getState().subsidenceTimestep + 1 >= nSubsTimesteps
-          ? 0
-          : useViewerStore.getState().subsidenceTimestep + 1
-      );
-    }, animationSpeed);
-    return () => {
-      if (subsAnimRef.current) clearInterval(subsAnimRef.current);
-    };
-  }, [animationSpeed, isSubsidenceAnimating, nSubsTimesteps, setSubsidenceTimestep]);
-
-  useEffect(() => {
-    return () => {
-      if (animRef.current) clearInterval(animRef.current);
-      if (subsAnimRef.current) clearInterval(subsAnimRef.current);
-    };
-  }, []);
+  // Stop playing when this panel goes away
+  useEffect(() => () => setIsAnimating(false), [setIsAnimating]);
 
   const layerOptions = Array.from({ length: nLayers }, (_, i) => i + 1);
 
@@ -195,6 +152,25 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
       colorOptions.push({ id: prop.id, label: prop.name });
     }
   }
+  if (rzParamOptions && rzParamOptions.land_uses.length > 0) {
+    colorOptions.push({ id: 'rootzone_param', label: 'Root Zone Parameter' });
+  }
+  const rzCategories = rzParamOptions?.categories[rzParamLandUse] ?? [];
+
+  // Transport overlay
+  const solute = transportSummary?.solute ?? null;
+  const particles = transportSummary?.particle_tracking ?? null;
+  const hasConcOutput = !!solute?.output?.exists;
+  const hasParticleOutput = !!particles?.output?.exists;
+  const transportWarnings = transportSummary?.warnings ?? [];
+  const nConcTimes = concentrationTimes.length;
+  // The time slider appears whenever a time-varying layer is on the map
+  const timelineVisible = nTimes > 0 && (
+    (hasHeads && ((mapColorProperty === 'head' && !headDiffMode) || mapColorProperty === 'drawdown'))
+    || (hasSubsidenceSurface && mapColorProperty === 'subsidence')
+    || (showConcentration && hasConcOutput)
+    || (showParticlePaths && hasParticleOutput)
+  );
 
   // Toggle cross-section tool
   const handleCrossSectionToggle = useCallback(() => {
@@ -210,13 +186,7 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
   }, [crossSectionMode, setCrossSectionMode, setCrossSectionPoints, setCrossSectionData]);
 
   return (
-    <Paper
-      elevation={2}
-      sx={{ width: 280, p: 2, overflowY: 'auto', flexShrink: 0 }}
-    >
-      <Typography variant="subtitle2" gutterBottom>
-        Results Controls
-      </Typography>
+    <SidePanel title="Map Controls" side="right" width={280} storageKey="results-controls">
 
       {/* Basemap selector */}
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
@@ -255,27 +225,75 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
         </Select>
       </FormControl>
 
-      {/* Time Slider */}
-      {hasHeads && nTimesteps > 0 && mapColorProperty === 'head' && !headDiffMode && (
+      {/* Root zone parameter selectors */}
+      {mapColorProperty === 'rootzone_param' && rzParamOptions && (
+        <Box sx={{ mb: 2 }}>
+          <FormControl fullWidth size="small" sx={{ mb: 1 }}>
+            <InputLabel>Parameter</InputLabel>
+            <Select
+              value={rzParamQuantity}
+              label="Parameter"
+              onChange={(e) => setRzParamQuantity(e.target.value as RootZoneParamQuantity)}
+            >
+              {Object.entries(RZ_QUANTITY_LABELS).map(([id, label]) => (
+                <MenuItem key={id} value={id}>{label}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <FormControl fullWidth size="small" sx={{ mb: 1 }}>
+            <InputLabel>Land Use</InputLabel>
+            <Select
+              value={rzParamOptions.land_uses.includes(rzParamLandUse) ? rzParamLandUse : ''}
+              label="Land Use"
+              onChange={(e) => setRzParamLandUse(e.target.value as RootZoneLandUse)}
+            >
+              {rzParamOptions.land_uses.map((lu) => (
+                <MenuItem key={lu} value={lu}>{lu}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          {rzCategories.length > 1 && (
+            <FormControl fullWidth size="small">
+              <InputLabel>Category</InputLabel>
+              <Select
+                value={rzParamIndex < rzCategories.length ? rzParamIndex : 0}
+                label="Category"
+                onChange={(e) => setRzParamIndex(e.target.value as number)}
+              >
+                {rzCategories.map((code, i) => (
+                  <MenuItem key={`${code}-${i}`} value={i}>{code}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+            Values as IWFM uses them (defaults applied); grey = not defined
+          </Typography>
+        </Box>
+      )}
+
+      {/* Time slider: one time for heads, subsidence, concentrations and particles */}
+      {timelineVisible && (
         <Box sx={{ mb: 2 }}>
           <Typography variant="caption" color="text.secondary">
-            Timestep: {formatTime(currentTime)}
+            Time: {formatModelTime(timeline.times[timeline.index])}
           </Typography>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <IconButton size="small" onClick={toggleAnimation}>
+            <IconButton size="small" onClick={toggleAnimation} aria-label={isAnimating ? 'Pause' : 'Play'}>
               {isAnimating ? <PauseIcon /> : <PlayArrowIcon />}
             </IconButton>
             <Slider
-              value={headTimestep}
+              value={timeline.index}
               min={0}
-              max={Math.max(0, nTimesteps - 1)}
+              max={Math.max(0, nTimes - 1)}
               step={1}
-              onChange={(_, v) => setHeadTimestep(v as number)}
+              onChange={(_, v) => setTimelineTime(timeline.times[v as number])}
               size="small"
+              aria-label="Time"
             />
           </Box>
           <Typography variant="caption" color="text.secondary">
-            {headTimestep + 1} / {nTimesteps}
+            {timeline.index + 1} / {nTimes}
           </Typography>
           <Box sx={{ mt: 0.5 }}>
             <Typography variant="caption" color="text.secondary">
@@ -294,42 +312,9 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
         </Box>
       )}
 
-      {/* Subsidence Time Slider */}
-      {hasSubsidenceSurface && nSubsTimesteps > 0 && mapColorProperty === 'subsidence' && (
+      {/* Subsidence layer (the time comes from the time slider) */}
+      {hasSubsidenceSurface && mapColorProperty === 'subsidence' && (
         <Box sx={{ mb: 2 }}>
-          <Typography variant="caption" color="text.secondary">
-            Timestep: {formatTime(currentSubsTime)}
-          </Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <IconButton size="small" onClick={toggleSubsAnimation}>
-              {isSubsidenceAnimating ? <PauseIcon /> : <PlayArrowIcon />}
-            </IconButton>
-            <Slider
-              value={subsidenceTimestep}
-              min={0}
-              max={Math.max(0, nSubsTimesteps - 1)}
-              step={1}
-              onChange={(_, v) => setSubsidenceTimestep(v as number)}
-              size="small"
-            />
-          </Box>
-          <Typography variant="caption" color="text.secondary">
-            {subsidenceTimestep + 1} / {nSubsTimesteps}
-          </Typography>
-          <Box sx={{ mt: 0.5 }}>
-            <Typography variant="caption" color="text.secondary">
-              Speed: {animationSpeed}ms
-            </Typography>
-            <Slider
-              value={animationSpeed}
-              min={100}
-              max={2000}
-              step={100}
-              onChange={(_, v) => setAnimationSpeed(v as number)}
-              size="small"
-              track="inverted"
-            />
-          </Box>
           {/* Subsidence layer selector */}
           <FormControl fullWidth size="small" sx={{ mt: 1 }}>
             <InputLabel>Subsidence Layer</InputLabel>
@@ -347,28 +332,9 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
         </Box>
       )}
 
-      {/* Drawdown Time Slider */}
+      {/* Drawdown reference (the time comes from the time slider) */}
       {hasHeads && nTimesteps > 0 && mapColorProperty === 'drawdown' && (
         <Box sx={{ mb: 2 }}>
-          <Typography variant="caption" color="text.secondary">
-            Timestep: {formatTime(currentTime)}
-          </Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <IconButton size="small" onClick={toggleAnimation}>
-              {isAnimating ? <PauseIcon /> : <PlayArrowIcon />}
-            </IconButton>
-            <Slider
-              value={headTimestep}
-              min={0}
-              max={Math.max(0, nTimesteps - 1)}
-              step={1}
-              onChange={(_, v) => setHeadTimestep(v as number)}
-              size="small"
-            />
-          </Box>
-          <Typography variant="caption" color="text.secondary">
-            {headTimestep + 1} / {nTimesteps}
-          </Typography>
           <Box sx={{ mt: 1 }}>
             <Typography variant="caption" color="text.secondary">
               Reference: {formatTime(headTimes[drawdownReferenceTimestep] || '')}
@@ -385,20 +351,6 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
                   .catch(() => {});
               }}
               size="small"
-            />
-          </Box>
-          <Box sx={{ mt: 0.5 }}>
-            <Typography variant="caption" color="text.secondary">
-              Speed: {animationSpeed}ms
-            </Typography>
-            <Slider
-              value={animationSpeed}
-              min={100}
-              max={2000}
-              step={100}
-              onChange={(_, v) => setAnimationSpeed(v as number)}
-              size="small"
-              track="inverted"
             />
           </Box>
         </Box>
@@ -539,6 +491,136 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
         label={<Typography variant="body2">Tile Drain Locations</Typography>}
       />
 
+      {/* Transport overlay (IWFM 2026 transport component) */}
+      {transportSummary && (
+        <>
+          <Divider sx={{ my: 1 }} />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+            Transport
+            {transportSummary.coupled !== undefined && (
+              <> ({transportSummary.coupled ? 'coupled' : 'from saved flow'})</>
+            )}
+          </Typography>
+          {transportWarnings.length > 0 && (
+            <Alert
+              severity="warning"
+              sx={{ mb: 1, py: 0, '& .MuiAlert-message': { fontSize: 12 } }}
+              action={transportWarnings.length > 1 ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => setShowTransportWarnings(!showTransportWarnings)}
+                  sx={{ fontSize: 11, minWidth: 0 }}
+                >
+                  {showTransportWarnings ? 'Less' : 'All'}
+                </Button>
+              ) : undefined}
+            >
+              {showTransportWarnings || transportWarnings.length === 1
+                ? transportWarnings.map((w, i) => <Box key={i} sx={{ mb: 0.5 }}>{w}</Box>)
+                : `${transportWarnings.length} input warnings`}
+            </Alert>
+          )}
+          {(solute?.domain || particles?.domain) && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={showTransportDomains} onChange={(_, c) => setShowTransportDomains(c)} />}
+              label={<Typography variant="body2">Domains</Typography>}
+            />
+          )}
+          {((solute?.sources?.length ?? 0) > 0 || (particles?.sources?.length ?? 0) > 0) && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={showTransportSources} onChange={(_, c) => setShowTransportSources(c)} />}
+              label={
+                <Typography variant="body2">
+                  Sources
+                  <Box component="span" sx={{ color: 'text.secondary', fontSize: 11 }}>
+                    {' '}
+                    {[
+                      solute?.sources?.length ? `${solute.sources.length} solute` : '',
+                      particles?.sources?.length ? `${particles.sources.length} particle` : '',
+                    ].filter(Boolean).join(', ')}
+                  </Box>
+                </Typography>
+              }
+            />
+          )}
+          {hasParticleOutput && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={showParticlePaths} onChange={(_, c) => setShowParticlePaths(c)} />}
+              label={<Typography variant="body2">Particle Paths ({particles?.track_type?.toLowerCase()})</Typography>}
+            />
+          )}
+          {hasConcOutput && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={showConcentration} onChange={(_, c) => setShowConcentration(c)} />}
+              label={<Typography variant="body2">Concentration</Typography>}
+            />
+          )}
+          {solute && !hasConcOutput && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+              No concentration output found{solute.output?.name ? ` (${solute.output.name})` : ''}
+            </Typography>
+          )}
+          {particles && !hasParticleOutput && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+              No particle tracking output found{particles.output?.name ? ` (${particles.output.name})` : ''}
+            </Typography>
+          )}
+          {showConcentration && hasConcOutput && (
+            <Box sx={{ pl: 1, mb: 1 }}>
+              {nConcTimes > 0 && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                  {concentrationTimeIndex >= 0
+                    ? `Output of ${formatModelTime(concentrationTimes[Math.min(concentrationTimeIndex, nConcTimes - 1)])} (${Math.min(concentrationTimeIndex, nConcTimes - 1) + 1} / ${nConcTimes})`
+                    : `No output before ${formatModelTime(concentrationTimes[0])}`}
+                </Typography>
+              )}
+              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                <FormControl size="small" sx={{ flex: 1 }}>
+                  <InputLabel>Layer</InputLabel>
+                  <Select
+                    value={concentrationLayer}
+                    label="Layer"
+                    onChange={(e) => setConcentrationLayer(e.target.value as number)}
+                  >
+                    {Array.from({ length: Math.max(1, concentrationNLayers) }, (_, i) => i + 1).map((l) => (
+                      <MenuItem key={l} value={l}>Layer {l}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <ButtonGroup size="small">
+                  <Button
+                    variant={concentrationLogScale ? 'outlined' : 'contained'}
+                    onClick={() => setConcentrationLogScale(false)}
+                    sx={{ textTransform: 'none', fontSize: 11 }}
+                  >
+                    Linear
+                  </Button>
+                  <Button
+                    variant={concentrationLogScale ? 'contained' : 'outlined'}
+                    onClick={() => setConcentrationLogScale(true)}
+                    sx={{ textTransform: 'none', fontSize: 11 }}
+                  >
+                    Log
+                  </Button>
+                </ButtonGroup>
+              </Box>
+              <TextField
+                size="small"
+                fullWidth
+                label="Unit label"
+                placeholder="e.g. mg/L"
+                value={concentrationUnit}
+                onChange={(e) => setConcentrationUnit(e.target.value)}
+                sx={{ mt: 1 }}
+                helperText={`IWFM records no unit: output = input concentration x FACTCONC (${solute?.concentration_factor ?? 1})`}
+                FormHelperTextProps={{ sx: { mx: 0, fontSize: 10.5 } }}
+              />
+            </Box>
+          )}
+        </>
+      )}
+
       <Divider sx={{ my: 1 }} />
 
       {/* Cross-section tool */}
@@ -666,6 +748,6 @@ export function ResultsControls({ nLayers }: ResultsControlsProps) {
       )}
 
       <UploadWizard open={wizardOpen} onClose={() => setWizardOpen(false)} />
-    </Paper>
+    </SidePanel>
   );
 }

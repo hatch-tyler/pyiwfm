@@ -9,17 +9,33 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pyiwfm.core.exceptions import IWFMSubprocessError
 from pyiwfm.runner.runner import IWFMExecutables, find_iwfm_executables
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_GITHUB_REPO = "hatch-tyler/integrated-water-flow-model"
-_DEFAULT_VERSION = "2025.0.1747"
+#: Official IWFM release used by default.  The IWFM fork's builds are
+#: selected with a "-rev" version, e.g. IWFM_VERSION=2026.0.1848-rev1
+#: (tag v2026.0.1848-rev1; Windows and Linux; reads DSS-7 files only).
+_DEFAULT_VERSION = "2026.0.1848"
+
+#: Executables published loose (not zipped) in a release, e.g. DWR's
+#: official 2026.0.1848 build (Windows only).  The first two are required.
+_LOOSE_ASSETS = (
+    "PreProcessor_x64.exe",
+    "Simulation_x64.exe",
+    "Budget_x64.exe",
+    "ZBudget_x64.exe",
+    "libiomp5md.dll",
+    "IWFM_C_x64.dll",
+)
 _CACHE_DIR_NAME = ".pyiwfm"
 _BIN_SUBDIR = "bin"
 
@@ -161,32 +177,64 @@ class IWFMExecutableManager:
 
         plat = _detect_platform()
         asset_name = _build_asset_name(self.version, plat, self.config)
-        tag = f"iwfm-{self.version}"
-        url = f"https://github.com/{self.github_repo}/releases/download/{tag}/{asset_name}"
-
-        logger.info("Downloading %s from %s", asset_name, url)
-
+        base = f"https://github.com/{self.github_repo}/releases/download"
         dest.mkdir(parents=True, exist_ok=True)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            archive_path = Path(tmpdir) / asset_name
+        tried: list[str] = []
+        extracted = False
+        for tag in _release_tags(self.version):
+            url = f"{base}/{tag}/{asset_name}"
+            tried.append(url)
+            logger.info("Downloading %s from %s", asset_name, url)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                archive_path = Path(tmpdir) / asset_name
+                if not _download(url, archive_path):
+                    continue  # 404: try the next tag / layout
+                if asset_name.endswith(".zip"):
+                    with zipfile.ZipFile(archive_path) as zf:
+                        zf.extractall(dest)
+                elif asset_name.endswith(".tar.gz"):
+                    with tarfile.open(archive_path, "r:gz") as tf:
+                        tf.extractall(dest)
+                else:
+                    raise RuntimeError(f"Unknown archive format: {asset_name}")
+            extracted = True
+            break
 
-            try:
-                urllib.request.urlretrieve(url, str(archive_path))
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Failed to download IWFM executables from {url}: {exc}"
-                ) from exc
+        if not extracted and plat == "Windows":
+            # Releases that publish the executables loose (DWR's official build)
+            for tag in _release_tags(self.version):
+                got = []
+                for name in _LOOSE_ASSETS:
+                    url = f"{base}/{tag}/{name}"
+                    if _download(url, dest / name):
+                        got.append(name)
+                    elif name in _LOOSE_ASSETS[:2]:
+                        tried.append(url)
+                        break
+                if all(n in got for n in _LOOSE_ASSETS[:2]):
+                    extracted = True
+                    logger.info(
+                        "Downloaded loose executables from release %s: %s. Official IWFM "
+                        "builds may need the Intel Fortran runtime installed.",
+                        tag,
+                        ", ".join(got),
+                    )
+                    break
 
-            # Extract archive
-            if asset_name.endswith(".zip"):
-                with zipfile.ZipFile(archive_path) as zf:
-                    zf.extractall(dest)
-            elif asset_name.endswith(".tar.gz"):
-                with tarfile.open(archive_path, "r:gz") as tf:
-                    tf.extractall(dest)
-            else:
-                raise RuntimeError(f"Unknown archive format: {asset_name}")
+        if not extracted:
+            hint = ""
+            if plat != "Windows" and "-rev" not in self.version:
+                hint = (
+                    f" No {plat} build of official IWFM {self.version} is published; the "
+                    f"IWFM fork's build can be used with IWFM_VERSION={self.version}-rev1 "
+                    "(it reads DSS-7 time-series files only)."
+                )
+            raise RuntimeError(
+                f"No IWFM {self.version} executables for {plat} found; tried: "
+                + ", ".join(tried)
+                + hint
+            )
 
         # Make executables executable on Linux
         if plat == "Linux":
@@ -289,6 +337,8 @@ class IWFMExecutableManager:
                     input="\n",
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",  # IWFM's banner need not be UTF-8
                     timeout=10,
                 )
                 # IWFM exes may return non-zero when given empty input,
@@ -300,3 +350,30 @@ class IWFMExecutableManager:
                 results[attr] = False
 
         return results
+
+
+def _release_tags(version: str) -> list[str]:
+    """Release tags to look in: ``iwfm-<v>`` (official) and ``v<v>`` (fork)."""
+    if "-rev" in version:
+        return [f"v{version}", f"iwfm-{version}"]
+    return [f"iwfm-{version}", f"v{version}"]
+
+
+def _download(url: str, target: Path) -> bool:
+    """Download *url* to *target*; ``False`` on HTTP 404, raise on other errors."""
+
+    try:
+        urllib.request.urlretrieve(url, str(target))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise IWFMSubprocessError(
+            f"Failed to download IWFM executables from {url}: {exc}", cmd=url
+        ) from exc
+    except OSError as exc:
+        # Network / DNS / disk failure: a typed pyiwfm exception the CLI and
+        # web API can map to a structured error.
+        raise IWFMSubprocessError(
+            f"Failed to download IWFM executables from {url}: {exc}", cmd=url
+        ) from exc
+    return True

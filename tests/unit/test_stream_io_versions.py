@@ -90,7 +90,7 @@ def _write_stream_main_v40(path: Path, n_nodes: int = 3) -> None:
             1    3    4
             2    5    6
     """)
-    path.write_text(lines)
+    path.write_text(lines, encoding="utf-8")
 
 
 def _write_stream_main_v41(path: Path, n_nodes: int = 3) -> None:
@@ -135,7 +135,7 @@ def _write_stream_main_v41(path: Path, n_nodes: int = 3) -> None:
                                            / STARFL
         C
     """)
-    path.write_text(lines)
+    path.write_text(lines, encoding="utf-8")
 
 
 def _write_stream_main_v50(path: Path, n_nodes: int = 3) -> None:
@@ -171,14 +171,13 @@ def _write_stream_main_v50(path: Path, n_nodes: int = 3) -> None:
             1.0                            / FACTK
             1day                           / TUNITSK
             1.0                            / FACTL
+            1                              / INTRCTYPE
         C
     """)
-    # v5.0: 3 columns (IR, K, BedThick)
+    # v5.0: 3 columns (IR, K, BedThick); INTRCTYPE is in the block above
     for i in range(1, n_nodes + 1):
         lines += f"    {i}    8.0    0.8\n"
     lines += textwrap.dedent("""\
-        C*******************************************************************************
-            1                              / INTRCTYPE
         C*******************************************************************************
         C                       Cross-Section Data
         C
@@ -206,7 +205,7 @@ def _write_stream_main_v50(path: Path, n_nodes: int = 3) -> None:
                                            / STARFL
         C
     """)
-    path.write_text(lines)
+    path.write_text(lines, encoding="utf-8")
 
 
 def _write_stream_spec_v50(path: Path) -> None:
@@ -225,7 +224,7 @@ def _write_stream_spec_v50(path: Path) -> None:
             2    1    1    Reach_2
             3    30
     """)
-    path.write_text(lines)
+    path.write_text(lines, encoding="utf-8")
 
 
 def _write_stream_spec_v40(path: Path) -> None:
@@ -261,7 +260,7 @@ def _write_stream_spec_v40(path: Path) -> None:
             3    80.0     0.0    0.0
                           1.0    10.0
     """)
-    path.write_text(lines)
+    path.write_text(lines, encoding="utf-8")
 
 
 # =============================================================================
@@ -621,7 +620,7 @@ class TestStreamWriterV40:
 
     def test_write_v40_bed_params_4_cols(self, tmp_path: Path) -> None:
         from pyiwfm.core.model import IWFMModel
-        from pyiwfm.io.stream_writer import StreamComponentWriter, StreamWriterConfig
+        from pyiwfm.io.streams.writer import StreamComponentWriter, StreamWriterConfig
 
         stream = AppStream()
         for i in range(1, 4):
@@ -647,7 +646,7 @@ class TestStreamWriterV40:
 
     def test_write_v40_interaction_type(self, tmp_path: Path) -> None:
         from pyiwfm.core.model import IWFMModel
-        from pyiwfm.io.stream_writer import StreamComponentWriter, StreamWriterConfig
+        from pyiwfm.io.streams.writer import StreamComponentWriter, StreamWriterConfig
 
         stream = AppStream()
         stream.add_node(StrmNode(id=1, x=0.0, y=0.0))
@@ -661,7 +660,7 @@ class TestStreamWriterV40:
 
     def test_write_v40_evaporation_section(self, tmp_path: Path) -> None:
         from pyiwfm.core.model import IWFMModel
-        from pyiwfm.io.stream_writer import StreamComponentWriter, StreamWriterConfig
+        from pyiwfm.io.streams.writer import StreamComponentWriter, StreamWriterConfig
 
         stream = AppStream()
         stream.add_node(StrmNode(id=1, x=0.0, y=0.0))
@@ -683,7 +682,7 @@ class TestStreamWriterV50:
 
     def test_write_v50_cross_section(self, tmp_path: Path) -> None:
         from pyiwfm.core.model import IWFMModel
-        from pyiwfm.io.stream_writer import StreamComponentWriter, StreamWriterConfig
+        from pyiwfm.io.streams.writer import StreamComponentWriter, StreamWriterConfig
 
         stream = AppStream()
         for i in range(1, 4):
@@ -710,7 +709,7 @@ class TestStreamWriterV50:
 
     def test_write_v50_initial_conditions(self, tmp_path: Path) -> None:
         from pyiwfm.core.model import IWFMModel
-        from pyiwfm.io.stream_writer import StreamComponentWriter, StreamWriterConfig
+        from pyiwfm.io.streams.writer import StreamComponentWriter, StreamWriterConfig
 
         stream = AppStream()
         for i in range(1, 4):
@@ -729,7 +728,7 @@ class TestStreamWriterV50:
 
     def test_write_v50_no_wetted_perimeter(self, tmp_path: Path) -> None:
         from pyiwfm.core.model import IWFMModel
-        from pyiwfm.io.stream_writer import StreamComponentWriter, StreamWriterConfig
+        from pyiwfm.io.streams.writer import StreamComponentWriter, StreamWriterConfig
 
         stream = AppStream()
         stream.add_node(StrmNode(id=1, x=0.0, y=0.0))
@@ -743,7 +742,7 @@ class TestStreamWriterV50:
 
     def test_write_v50_final_flow_file(self, tmp_path: Path) -> None:
         from pyiwfm.core.model import IWFMModel
-        from pyiwfm.io.stream_writer import StreamComponentWriter, StreamWriterConfig
+        from pyiwfm.io.streams.writer import StreamComponentWriter, StreamWriterConfig
 
         stream = AppStream()
         stream.add_node(StrmNode(id=1, x=0.0, y=0.0))

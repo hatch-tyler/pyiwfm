@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 
-from pyiwfm.io.gw_main_writer import (
+from pyiwfm.io.groundwater.main_writer import (
     _format_aquifer_params_block,
     _format_initial_heads_block,
 )
@@ -81,7 +81,7 @@ def test_aquifer_params_block_against_old_loop():
     optimization (e.g. NumPy savetxt) stays byte-identical."""
     params = _make_params(n_nodes=50, n_layers=4)
 
-    # Replicate the original loop verbatim
+    # The original loop, with IWFM's column order PKH PS PN PV PL (aquitard Kv before Kv)
     expected_parts = []
     for i in range(params.n_nodes):
         for layer in range(params.n_layers):
@@ -93,12 +93,12 @@ def test_aquifer_params_block_against_old_loop():
             if layer == 0:
                 expected_parts.append(
                     f"     {i + 1:>6d}  {kh:>12.6g}  {ss:>12.6g}  "
-                    f"{sy:>12.6g}  {kv:>12.6g}  {akv:>12.6g}\n"
+                    f"{sy:>12.6g}  {akv:>12.6g}  {kv:>12.6g}\n"
                 )
             else:
                 expected_parts.append(
                     f"             {kh:>12.6g}  {ss:>12.6g}  "
-                    f"{sy:>12.6g}  {kv:>12.6g}  {akv:>12.6g}\n"
+                    f"{sy:>12.6g}  {akv:>12.6g}  {kv:>12.6g}\n"
                 )
     expected = "".join(expected_parts)
 

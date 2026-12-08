@@ -5,7 +5,7 @@ Extracts head time series at arbitrary well locations from HeadAll HDF5 output
 using finite element interpolation and transmissivity-weighted multi-layer
 averaging.
 
-This module composes existing pyiwfm components (LazyHeadDataLoader,
+This module composes existing pyiwfm components (LazyNodalLoader,
 FEInterpolator, compute_multilayer_weights) into an end-to-end pipeline.
 
 Example
@@ -195,9 +195,9 @@ class HeadAllExtractor:
         -------
         ExtractionResult
         """
-        from pyiwfm.io.head_loader import LazyHeadDataLoader
+        from pyiwfm.io.timeseries.lazy import LazyNodalLoader
 
-        loader = LazyHeadDataLoader(self._headall_path)
+        loader = LazyNodalLoader(self._headall_path)
         all_times = loader.times
         n_layers = self._model.n_layers
 
@@ -211,48 +211,77 @@ class HeadAllExtractor:
 
         result = ExtractionResult(times=times, data_type="HEAD")
 
-        # Build list of active wells with pre-computed index arrays
-        active_wells: list[tuple[str, NDArray, NDArray]] = []
+        # Build flat CSR-style arrays for the FE-interpolation kernel.
+        # See pyiwfm.calibration._kernels for the contract; both pure-
+        # numpy and Numba JIT backends accept this layout.
+        from pyiwfm.calibration._kernels import (
+            interp_fe_frame,
+            log_engine_status,
+        )
+
+        log_engine_status()
+
+        active_names: list[str] = []
+        node_indices_chunks: list[NDArray[np.int64]] = []
+        coeffs_chunks: list[NDArray[np.float64]] = []
+        offsets_list: list[int] = [0]
         for well in self._wells:
             if well.name not in self._fe_weights:
                 continue
             fe_info = self._fe_weights[well.name]
-            node_indices = np.array([nid - 1 for nid in fe_info["node_ids"]])
-            coeffs = fe_info["weights"]
-            active_wells.append((well.name, node_indices, coeffs))
+            node_indices_chunks.append(
+                np.asarray([nid - 1 for nid in fe_info["node_ids"]], dtype=np.int64)
+            )
+            coeffs_chunks.append(np.asarray(fe_info["weights"], dtype=np.float64))
+            offsets_list.append(offsets_list[-1] + len(fe_info["node_ids"]))
+            active_names.append(well.name)
 
-        # Pre-allocate per-layer arrays for all active wells
-        per_layer_arrays: dict[str, NDArray[np.float64]] = {}
-        for name, _, _ in active_wells:
-            per_layer_arrays[name] = np.full((n_times, n_layers), np.nan, dtype=np.float64)
+        n_active = len(active_names)
+        if n_active == 0:
+            return result
 
-        # Outer loop: timesteps (each frame read once)
+        node_indices_flat = np.concatenate(node_indices_chunks)
+        coeffs_flat = np.concatenate(coeffs_chunks)
+        spec_offsets = np.asarray(offsets_list, dtype=np.int64)
+        frame_output = np.empty((n_active, n_layers), dtype=np.float64)
+
+        per_layer_arrays: dict[str, NDArray[np.float64]] = {
+            name: np.full((n_times, n_layers), np.nan, dtype=np.float64) for name in active_names
+        }
+
+        # Outer loop: timesteps (each frame read once). The kernel
+        # computes FE-interpolated values for ALL wells against this
+        # frame in one call.
         for ti, ts_idx in enumerate(time_indices):
             frame = loader.get_frame(ts_idx)  # (n_nodes, n_layers)
-            for name, node_indices, coeffs in active_wells:
-                for layer in range(n_layers):
-                    vals = frame[node_indices, layer]
-                    if not np.any(np.isnan(vals)):
-                        per_layer_arrays[name][ti, layer] = float(np.dot(coeffs, vals))
+            interp_fe_frame(
+                frame,
+                node_indices_flat,
+                coeffs_flat,
+                spec_offsets,
+                frame_output,
+            )
+            for s, name in enumerate(active_names):
+                per_layer_arrays[name][ti, :] = frame_output[s, :]
 
-        # Populate result and compute T-weighted multi-layer heads
-        for name, _, _ in active_wells:
+        # Populate result and compute T-weighted multi-layer heads.
+        # The T-weighted aggregation is vectorised across timesteps
+        # using zero-fill-on-NaN + broadcasted weights — same algorithm
+        # as the per-ts loop, no Python overhead per timestep.
+        for name in active_names:
             per_layer = per_layer_arrays[name]
             result.per_layer[name] = per_layer
             result.names.append(name)
 
             t_weights = self._t_weights.get(name)
             if t_weights is not None:
-                ml_heads = np.full(n_times, np.nan, dtype=np.float64)
-                for ti in range(n_times):
-                    layer_heads = per_layer[ti, :]
-                    valid = ~np.isnan(layer_heads)
-                    if valid.any():
-                        w = t_weights[valid]
-                        w_sum = w.sum()
-                        if w_sum > 0:
-                            ml_heads[ti] = float(np.dot(w, layer_heads[valid]) / w_sum)
-                result.values[name] = ml_heads
+                valid = ~np.isnan(per_layer)
+                masked_vals = np.where(valid, per_layer, 0.0)
+                masked_w = np.where(valid, t_weights[None, :], 0.0)
+                numerator = np.sum(masked_vals * masked_w, axis=1)
+                denominator = np.sum(masked_w, axis=1)
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    result.values[name] = np.where(denominator > 0, numerator / denominator, np.nan)
 
         logger.info(
             "Extracted heads for %d wells across %d timesteps",

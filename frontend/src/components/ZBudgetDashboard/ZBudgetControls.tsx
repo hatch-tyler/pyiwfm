@@ -4,7 +4,6 @@
 
 import { useState, useEffect } from 'react';
 import Box from '@mui/material/Box';
-import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
@@ -29,6 +28,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import EditIcon from '@mui/icons-material/Edit';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
+import { SidePanel } from '../common/SidePanel';
 import { useViewerStore } from '../../stores/viewerStore';
 import type { ZoneInfo, ZBudgetPreset, BudgetUnitsMetadata } from '../../api/client';
 import { BudgetSettingsModal } from '../BudgetDashboard/BudgetSettingsModal';
@@ -103,7 +103,7 @@ export function ZBudgetControls({
 
   return (
     <>
-      <Paper elevation={2} sx={{ width: 260, p: 2, overflowY: 'auto', flexShrink: 0 }}>
+      <SidePanel title="Z-Budget Controls" side="left" width={260} storageKey="zbudget-controls">
         {/* Mode toggle */}
         <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
           <Button
@@ -307,7 +307,7 @@ export function ZBudgetControls({
             </Button>
           </>
         )}
-      </Paper>
+      </SidePanel>
 
       <BudgetSettingsModal
         open={settingsOpen}

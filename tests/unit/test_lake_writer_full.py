@@ -1,5 +1,5 @@
 """
-Comprehensive tests for pyiwfm.io.lake_writer module.
+Comprehensive tests for pyiwfm.io.lakes.writer module.
 
 Tests cover:
 - LakeWriterConfig dataclass and properties
@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from pyiwfm.io.lake_writer import (
+from pyiwfm.io.lakes.writer import (
     LakeComponentWriter,
     LakeWriterConfig,
     write_lake_component,
@@ -146,8 +146,8 @@ class TestLakeWriterConfig:
         """Test default output file paths."""
         config = LakeWriterConfig(output_dir=tmp_path)
 
-        assert config.lake_budget_file == "../Results/LakeBud.hdf"
-        assert config.final_elev_file == "../Results/FinalLakeElev.out"
+        assert config.lake_budget_file == "..\\Results\\LakeBud.hdf"
+        assert config.final_elev_file == "..\\Results\\FinalLakeElev.out"
 
     def test_default_unit_conversions(self, tmp_path):
         """Test default unit conversion values."""
@@ -387,8 +387,9 @@ class TestLakeWriterEdgeCases:
         result = writer.write_main()
         content = result.read_text()
 
-        # Should use default bed_conductivity (2.0)
-        assert "2.0" in content
+        # Should use default bed_conductivity (2.0) and thickness (1.0)
+        row = next(ln.split() for ln in content.splitlines() if ln.split()[:1] == ["1"])
+        assert (float(row[1]), float(row[2])) == (2.0, 1.0)
 
     def test_lake_no_name_uses_default(self, lake_config):
         """Test lakes without name use default naming."""
@@ -481,7 +482,7 @@ class TestLakeWriterEdgeCases:
 
         # Check for initial elevations section
         assert "Initial Lake Elevations" in content
-        assert "300.0" in content  # mock_lake initial_elevation
+        assert ["1", "300"] in [ln.split() for ln in content.splitlines()]  # initial elevation
 
     def test_lakes_attribute_not_exists(self, lake_config):
         """Test handling when lakes.lakes doesn't exist."""

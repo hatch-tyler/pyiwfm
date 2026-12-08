@@ -40,10 +40,10 @@ C-------------------------------------------------------------------------------
 C   ID   AREA   DSTRMNOD  NGWNOD  GWNODID  MAXPERCRATE
 C----------------------------------------------------------------------------------------
 {% for ws in watersheds %}
-    {{ ws.id }}  {{ ws.area_raw | fortran_float(12, 4) }}  {{ ws.dest_stream_node }}  {{ ws.n_gw_nodes }}{% if ws.gw_nodes %}  {{ ws.gw_nodes[0].gw_node_id }}  {{ ws.gw_nodes[0].perc_rate_raw | fortran_float(12, 4) }}{% endif %}
+    {{ ws.id }}  {{ "%14.8g" | format(ws.area_raw) }}  {{ ws.dest_stream_node }}  {{ ws.n_gw_nodes }}{% if ws.gw_nodes %}  {{ ws.gw_nodes[0].gw_node_id }}  {{ "%14.8g" | format(ws.gw_nodes[0].perc_rate_raw) }}{% endif %}
 
 {% for gn in ws.gw_nodes[1:] %}
-    {{ gn.gw_node_id }}  {{ gn.perc_rate_raw | fortran_float(12, 4) }}
+    {{ gn.gw_node_id }}  {{ "%14.8g" | format(gn.perc_rate_raw) }}
 {% endfor %}
 {% endfor %}
 C*******************************************************************************
@@ -62,7 +62,7 @@ C-------------------------------------------------------------------------------
 C   ID  ICOLPREC FACTPREC ICOLET  WP    FC    TP    LBD   RZDPTH  HYDCOND KUNM  CN
 C----------------------------------------------------------------------------------------
 {% for ws in watersheds %}
-    {{ ws.id }}  {{ ws.precip_col }}  {{ ws.precip_factor | fortran_float(8, 4) }}  {{ ws.et_col }}  {{ ws.wilting_point | fortran_float(8, 4) }}  {{ ws.field_capacity | fortran_float(8, 4) }}  {{ ws.total_porosity | fortran_float(8, 4) }}  {{ ws.lambda_param | fortran_float(8, 4) }}  {{ ws.root_depth_raw | fortran_float(10, 4) }}  {{ ws.hydraulic_cond_raw | fortran_float(10, 4) }}  {{ ws.kunsat_method }}  {{ ws.curve_number_raw | fortran_float(8, 2) }}
+    {{ ws.id }}  {{ ws.precip_col }}  {{ "%14.8g" | format(ws.precip_factor) }}  {{ ws.et_col }}  {{ "%14.8g" | format(ws.wilting_point) }}  {{ "%14.8g" | format(ws.field_capacity) }}  {{ "%14.8g" | format(ws.total_porosity) }}  {{ "%14.8g" | format(ws.lambda_param) }}  {{ "%14.8g" | format(ws.root_depth_raw) }}  {{ "%14.8g" | format(ws.hydraulic_cond_raw) }}  {{ ws.kunsat_method }}  {{ "%14.8g" | format(ws.curve_number_raw) }}
 {% endfor %}
 C*******************************************************************************
 C                  Aquifer Parameters for Small Watersheds
@@ -77,7 +77,7 @@ C-------------------------------------------------------------------------------
 C   ID  GWTHRESHOLD  MAXGWSTOR  SFCOEFF  BFCOEFF
 C----------------------------------------------------------------------------------------
 {% for ws in watersheds %}
-    {{ ws.id }}  {{ ws.gw_threshold_raw | fortran_float(12, 4) }}  {{ ws.max_gw_storage_raw | fortran_float(12, 4) }}  {{ ws.surface_flow_coeff_raw | fortran_float(12, 6) }}  {{ ws.baseflow_coeff_raw | fortran_float(12, 6) }}
+    {{ ws.id }}  {{ "%14.8g" | format(ws.gw_threshold_raw) }}  {{ "%14.8g" | format(ws.max_gw_storage_raw) }}  {{ "%14.8g" | format(ws.surface_flow_coeff_raw) }}  {{ "%14.8g" | format(ws.baseflow_coeff_raw) }}
 {% endfor %}
 C*******************************************************************************
 C                  Initial Conditions for Small Watersheds
@@ -90,5 +90,5 @@ C-------------------------------------------------------------------------------
 C   ID  SOILMOIST  GWSTOR
 C----------------------------------------------------------------------------------------
 {% for ws in watersheds %}
-    {{ ws.id }}  {{ ws.initial_soil_moisture | fortran_float(12, 6) }}  {{ ws.initial_gw_storage_raw | fortran_float(12, 6) }}
+    {{ ws.id }}  {{ "%14.8g" | format(ws.initial_soil_moisture) }}  {{ "%14.8g" | format(ws.initial_gw_storage_raw) }}
 {% endfor %}

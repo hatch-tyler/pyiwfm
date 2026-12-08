@@ -30,6 +30,18 @@ pip install "pyiwfm[all]"
 pip install -e ".[dev]"
 ```
 
+**pyiwfm 2.0 is in beta.** pip installs pre-releases only when asked, so
+`pip install pyiwfm` gives the latest 1.x release. To try 2.0, add `--pre`
+(or pin the version):
+
+```bash
+pip install --pre "pyiwfm[webapi]"
+pip install "pyiwfm[webapi]==2.0.0b1"
+```
+
+2.0 moves many modules; see the
+[migration guide](docs/MIGRATION_v1_to_v2.md) when upgrading from 1.x.
+
 ### Windows install pitfalls
 
 These are environmental issues we've seen in the wild — none are

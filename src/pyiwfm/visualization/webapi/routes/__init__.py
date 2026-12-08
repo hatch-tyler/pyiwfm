@@ -2,6 +2,8 @@
 API route modules for the FastAPI web viewer.
 """
 
+from __future__ import annotations
+
 from pyiwfm.visualization.webapi.routes.budgets import router as budgets_router
 from pyiwfm.visualization.webapi.routes.diagnostics import router as diagnostics_router
 from pyiwfm.visualization.webapi.routes.export import router as export_router
@@ -18,6 +20,7 @@ from pyiwfm.visualization.webapi.routes.small_watersheds import (
     router as small_watersheds_router,
 )
 from pyiwfm.visualization.webapi.routes.streams import router as streams_router
+from pyiwfm.visualization.webapi.routes.transport import router as transport_router
 from pyiwfm.visualization.webapi.routes.unsaturated_zone import (
     router as unsaturated_zone_router,
 )
@@ -40,4 +43,5 @@ __all__ = [
     "unsaturated_zone_router",
     "zbudgets_router",
     "diagnostics_router",
+    "transport_router",
 ]

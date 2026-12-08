@@ -235,10 +235,10 @@ class ResultsExtractor:
         -------
         ExtractionResult
         """
-        from pyiwfm.io.head_loader import LazyHeadDataLoader
+        from pyiwfm.io.timeseries.lazy import LazyNodalLoader
 
         n_layers = self._model.n_layers
-        loader = LazyHeadDataLoader(self._results_path, n_layers=n_layers)
+        loader = LazyNodalLoader(self._results_path, n_layers=n_layers)
         all_times = loader.times
 
         if timesteps is not None:
@@ -255,35 +255,83 @@ class ResultsExtractor:
             incremental=self._incremental,
         )
 
-        # Build list of active specs with pre-computed index arrays
-        active_specs: list[tuple[ExtractionSpec, NDArray, NDArray]] = []
+        # Build flat CSR-style arrays for the FE-interpolation kernel.
+        # Both backends (pure-numpy and Numba JIT) take the same flat
+        # layout — see calibration/_kernels.py for the contract.
+        from pyiwfm.calibration._kernels import (
+            get_engine_name,
+            interp_fe_frame,
+            log_engine_status,
+        )
+
+        log_engine_status()
+
+        active_names: list[str] = []
+        node_indices_chunks: list[NDArray[np.int64]] = []
+        coeffs_chunks: list[NDArray[np.float64]] = []
+        offsets_list: list[int] = [0]
         for spec in self._specs:
             if spec.name not in self._fe_weights:
                 continue
             fe_info = self._fe_weights[spec.name]
-            node_indices = np.array([nid - 1 for nid in fe_info["node_ids"]])
-            coeffs = fe_info["weights"]
-            active_specs.append((spec, node_indices, coeffs))
+            node_indices_chunks.append(
+                np.asarray([nid - 1 for nid in fe_info["node_ids"]], dtype=np.int64)
+            )
+            coeffs_chunks.append(np.asarray(fe_info["weights"], dtype=np.float64))
+            offsets_list.append(offsets_list[-1] + len(fe_info["node_ids"]))
+            active_names.append(spec.name)
 
-        # Pre-allocate per-layer arrays
-        per_layer_arrays: dict[str, NDArray[np.float64]] = {}
-        for spec, _, _ in active_specs:
-            per_layer_arrays[spec.name] = np.full((n_times, n_layers), np.nan, dtype=np.float64)
+        n_active = len(active_names)
+        if n_active == 0:
+            return result
 
-        # Outer loop: timesteps (each frame read once)
+        node_indices_flat = np.concatenate(node_indices_chunks)
+        coeffs_flat = np.concatenate(coeffs_chunks)
+        spec_offsets = np.asarray(offsets_list, dtype=np.int64)
+
+        # One contiguous (n_active, n_layers) buffer reused per frame —
+        # the kernel writes here in place. Per-frame copies into the
+        # final per-layer arrays land below.
+        frame_output = np.empty((n_active, n_layers), dtype=np.float64)
+
+        # Pre-allocate per-layer arrays for each spec (the public-facing
+        # output structure)
+        per_layer_arrays: dict[str, NDArray[np.float64]] = {
+            name: np.full((n_times, n_layers), np.nan, dtype=np.float64) for name in active_names
+        }
+
+        logger.info(
+            "Extracting %d locations × %d timesteps × %d layers via %s kernel",
+            n_active,
+            n_times,
+            n_layers,
+            get_engine_name(),
+        )
+
+        # Outer loop: timesteps (each frame read once). The kernel
+        # computes FE-interpolated values for ALL specs against this
+        # frame in one call — Numba inner loop runs in compiled C;
+        # pure-numpy runs the same algorithm in a tight Python for-loop.
         for ti, ts_idx in enumerate(time_indices):
             frame = loader.get_frame(ts_idx)  # (n_nodes, n_layers)
-            for spec, node_indices, coeffs in active_specs:
-                for layer in range(n_layers):
-                    vals = frame[node_indices, layer]
-                    if not np.any(np.isnan(vals)):
-                        per_layer_arrays[spec.name][ti, layer] = float(np.dot(coeffs, vals))
+            interp_fe_frame(
+                frame,
+                node_indices_flat,
+                coeffs_flat,
+                spec_offsets,
+                frame_output,
+            )
+            # Distribute kernel output into per-spec arrays.
+            for s, name in enumerate(active_names):
+                per_layer_arrays[name][ti, :] = frame_output[s, :]
 
         # Populate result and aggregate
-        for spec, _, _ in active_specs:
-            per_layer = per_layer_arrays[spec.name]
-            result.per_layer.setdefault(spec.name, per_layer)
-            result.names.append(spec.name)
+        spec_by_name = {spec.name: spec for spec in self._specs}
+        for name in active_names:
+            spec = spec_by_name[name]
+            per_layer = per_layer_arrays[name]
+            result.per_layer.setdefault(name, per_layer)
+            result.names.append(name)
 
             aggregated = self._aggregate_layers(per_layer, spec, n_layers)
 
@@ -291,9 +339,9 @@ class ResultsExtractor:
                 incr = np.full(n_times, np.nan, dtype=np.float64)
                 incr[0] = 0.0
                 incr[1:] = aggregated[1:] - aggregated[:-1]
-                result.values[spec.name] = incr
+                result.values[name] = incr
             else:
-                result.values[spec.name] = aggregated
+                result.values[name] = aggregated
 
         logger.info(
             "Extracted %s for %d points across %d timesteps",
@@ -328,35 +376,44 @@ class ResultsExtractor:
             result = per_layer[:, spec.layer - 1].copy()
 
         elif self._data_type == "SUBSIDENCE":
-            # Sum over all layers (additive compaction)
-            for ti in range(n_times):
-                valid = ~np.isnan(per_layer[ti, :])
-                if valid.any():
-                    result[ti] = np.nansum(per_layer[ti, :])
+            # Sum over all layers (additive compaction). Vectorised over
+            # timesteps: any-valid mask lets us return NaN for timesteps
+            # that have no valid layers, matching the per-ts loop.
+            valid = ~np.isnan(per_layer)  # (n_times, n_layers)
+            any_valid = np.any(valid, axis=1)
+            sums = np.nansum(per_layer, axis=1)  # (n_times,) — 0 when all-NaN
+            result = np.where(any_valid, sums, np.nan)
 
         elif spec.layer == -1 and self._data_type == "HEAD":
-            # T-weighted multi-layer average
+            # T-weighted multi-layer average. Vectorised: zero out NaN
+            # entries in both the values and the broadcast weight array,
+            # then divide. Matches the per-ts loop's behaviour of
+            # skipping NaN layers and returning NaN when no valid layers
+            # contribute (denominator falls to 0).
             t_weights = self._t_weights.get(spec.name)
             if t_weights is not None:
-                for ti in range(n_times):
-                    valid = ~np.isnan(per_layer[ti, :])
-                    if valid.any():
-                        w = t_weights[valid]
-                        w_sum = w.sum()
-                        if w_sum > 0:
-                            result[ti] = float(np.dot(w, per_layer[ti, valid]) / w_sum)
+                valid = ~np.isnan(per_layer)
+                masked_vals = np.where(valid, per_layer, 0.0)
+                masked_w = np.where(valid, t_weights[None, :], 0.0)
+                numerator = np.sum(masked_vals * masked_w, axis=1)
+                denominator = np.sum(masked_w, axis=1)
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    result = np.where(denominator > 0, numerator / denominator, np.nan)
 
         else:
             # layer == 0, HEAD: average over active layers only.
             # Matches Fortran ResultsExtract which uses Stratigraphy%ActiveNode
             # to exclude inactive layers from the average.
             active_mask = self._active_layers.get(spec.name)
-            for ti in range(n_times):
-                valid = ~np.isnan(per_layer[ti, :])
-                if active_mask is not None:
-                    valid &= active_mask
-                if valid.any():
-                    result[ti] = float(np.mean(per_layer[ti, valid]))
+            valid = ~np.isnan(per_layer)
+            if active_mask is not None:
+                valid &= active_mask[None, :]
+            counts = np.sum(valid, axis=1)
+            masked_vals = np.where(valid, per_layer, 0.0)
+            sums = np.sum(masked_vals, axis=1)
+            with np.errstate(invalid="ignore"):
+                means = np.where(counts > 0, sums / counts, np.nan)
+            result = means
 
         return result
 
@@ -373,7 +430,7 @@ class ResultsExtractor:
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             for name in result.names:
                 if name not in result.values:
                     continue
@@ -614,6 +671,8 @@ class FortranBackend:
                 cwd=str(cwd),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",  # IWFM's banner need not be UTF-8
                 timeout=300,
             )
             if proc.returncode != 0:
@@ -657,7 +716,7 @@ class FortranBackend:
         data_rows: list[list[float]] = []
         n_names = len(names)
 
-        with open(out_path) as f:
+        with open(out_path, encoding="utf-8") as f:
             for line in f:
                 stripped = line.strip()
                 if not stripped or stripped.startswith("*"):

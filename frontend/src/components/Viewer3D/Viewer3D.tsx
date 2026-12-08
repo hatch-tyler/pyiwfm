@@ -182,7 +182,19 @@ export default function Viewer3D() {
 
     loadMesh();
 
+    // The render window follows window resizes only; also follow the
+    // container, which changes when a side panel is collapsed or opened.
+    const container = containerRef.current;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => refs.fullScreenRenderer?.resize());
+    });
+    observer.observe(container);
+
     return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
       if (refs.fullScreenRenderer) {
         refs.fullScreenRenderer.delete();
       }

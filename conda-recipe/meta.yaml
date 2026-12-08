@@ -1,5 +1,6 @@
 {% set name = "pyiwfm" %}
-{% set version = "0.1.0" %}
+{% set version = "2.0.0b1" %}
+{% set python_min = python_min | default("3.10") %}
 
 package:
   name: {{ name|lower }}
@@ -7,6 +8,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
+  # sha256 of the PyPI sdist; fill in once v2.0.0b1 is on PyPI
   sha256: PLACEHOLDER_SHA256
 
 build:
@@ -18,15 +20,23 @@ build:
 
 requirements:
   host:
-    - python >=3.10
+    - python {{ python_min }}
     - pip
     - hatchling
+    - hatch-vcs
   run:
-    - python >=3.10
+    # core package only (pyproject [project.dependencies]); the optional
+    # extras (mesh, viz, webapi, pest, fast-calib) are not packaged
+    - python >={{ python_min }}
     - numpy >=1.23
     - pandas >=2.0
     - h5py >=3.7
     - jinja2 >=3.0
+    - matplotlib-base >=3.8
+    - geopandas-base >=1.0
+    - shapely >=2.0
+    - pyogrio >=0.7
+    - openpyxl >=3.1
 
 test:
   imports:
@@ -38,6 +48,7 @@ test:
     - pyiwfm --help
     - pip check
   requires:
+    - python {{ python_min }}
     - pip
 
 about:

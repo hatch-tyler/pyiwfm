@@ -35,6 +35,12 @@ C-------------------------------------------------------------------------------
      {{ supply_adjust | pad_right(43) }} / 9: SUPPLY ADJUSTMENT SPECIFICATION DATA FILE (INPUT, OPTIONAL)
      {{ precip_file | pad_right(43) }} /10: PRECIPITATION DATA FILE (INPUT, OPTIONAL)
      {{ et_file | pad_right(43) }} /11: EVAPOTRANSPIRATION DATA FILE (INPUT, OPTIONAL)
+{% if kc_file or transport_file %}
+     {{ kc_file | pad_right(43) }} /12: CROP_HABITAT COEFFICIENT DATA FILE (INPUT, OPTIONAL)
+{% endif %}
+{% if transport_file %}
+     {{ transport_file | pad_right(43) }} /13: TRANSPORT COMPONENT MAIN FILE (INPUT, OPTIONAL)
+{% endif %}
 C*******************************************************************************
 C                         Model Simulation Period
 C
@@ -42,7 +48,7 @@ C-------------------------------------------------------------------------------
 C       VALUE                   DESCRIPTION
 C-------------------------------------------------------------------------------
         {{ begin_date | pad_right(24) }}/ BDT
-        {{ restart }}                       / RESTART
+        {{ restart }}                       / RESTART (0, 1, or 2 = start at BDT from restart file)
 C-------------------------------------------------------------------------------
 C                        Simulation Date and Time Tracked
 C

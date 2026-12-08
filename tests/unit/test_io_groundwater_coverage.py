@@ -15,14 +15,18 @@ import numpy as np
 import pytest
 
 from pyiwfm.core.exceptions import FileFormatError
+from pyiwfm.io.ascii.reader import (
+    is_comment_line as _is_comment_line,
+)
+from pyiwfm.io.ascii.reader import (
+    strip_inline_comment as _strip_comment,
+)
 from pyiwfm.io.groundwater import (
     GroundwaterReader,
     GWFileConfig,
     GWMainFileReader,
     KhAnomalyEntry,
     ParametricGridData,
-    _is_comment_line,
-    _strip_comment,
 )
 
 # ---------------------------------------------------------------------------
@@ -179,7 +183,7 @@ class TestReadWells:
     def test_wells_invalid_nwells_raises(self, tmp_path: Path) -> None:
         filepath = tmp_path / "wells.dat"
         filepath.write_text("abc  / NWELLS\n")
-        with pytest.raises(FileFormatError, match="Invalid NWELLS"):
+        with pytest.raises(FileFormatError, match="NWELLS"):
             GroundwaterReader().read_wells(filepath)
 
 
@@ -284,7 +288,7 @@ def _write_gw_main(path: Path, version: str = "4.0") -> None:
         "1  50.0\n",
         "2  55.0\n",
     ]
-    path.write_text("".join(lines))
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 class TestGWMainFileReaderVersion:

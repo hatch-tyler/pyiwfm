@@ -312,7 +312,7 @@ class TestSliceJson:
 
         with (
             patch.object(state, "get_pyvista_3d", return_value=mock_pv),
-            patch("pyiwfm.visualization.webapi.slicing.SlicingController") as mock_slicer_cls,
+            patch("pyiwfm.io.slicing.SlicingController") as mock_slicer_cls,
         ):
             mock_slicer = mock_slicer_cls.return_value
             mock_slicer.normalized_to_position_along.return_value = (50.0, 50.0, 0.0)
@@ -338,7 +338,7 @@ class TestSliceJson:
 
         with (
             patch.object(state, "get_pyvista_3d", return_value=mock_pv),
-            patch("pyiwfm.visualization.webapi.slicing.SlicingController") as mock_slicer_cls,
+            patch("pyiwfm.io.slicing.SlicingController") as mock_slicer_cls,
         ):
             mock_slicer = mock_slicer_cls.return_value
             mock_slicer.normalized_to_position_along.return_value = (0.0, 0.0, 0.0)
@@ -366,7 +366,7 @@ class TestSliceJson:
 
         with (
             patch.object(state, "get_pyvista_3d", return_value=mock_pv),
-            patch("pyiwfm.visualization.webapi.slicing.SlicingController") as mock_slicer_cls,
+            patch("pyiwfm.io.slicing.SlicingController") as mock_slicer_cls,
         ):
             mock_slicer = mock_slicer_cls.return_value
             mock_slicer.normalized_to_position_along.return_value = (50.0, 50.0, 0.0)
@@ -407,7 +407,7 @@ class TestHeadLoader:
         mock_loader = MagicMock()
         mock_loader.n_frames = 10
         with patch(
-            "pyiwfm.io.head_loader.LazyHeadDataLoader",
+            "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
             return_value=mock_loader,
         ):
             result = state.get_head_loader()
@@ -425,7 +425,7 @@ class TestHeadLoader:
         # shape must match model's n_layers to avoid triggering re-conversion
         mock_loader.shape = (100, 2)
         with patch(
-            "pyiwfm.io.head_loader.LazyHeadDataLoader",
+            "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
             return_value=mock_loader,
         ) as mock_cls:
             first = state.get_head_loader()
@@ -441,7 +441,7 @@ class TestHeadLoader:
         model.metadata["gw_head_all_file"] = str(head_file)
 
         with patch(
-            "pyiwfm.io.head_loader.LazyHeadDataLoader",
+            "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
             side_effect=RuntimeError("corrupt file"),
         ):
             result = state.get_head_loader()
@@ -1135,7 +1135,7 @@ class TestHeadLoaderRelativePath:
         mock_loader = MagicMock()
         mock_loader.n_frames = 5
         with patch(
-            "pyiwfm.io.head_loader.LazyHeadDataLoader",
+            "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
             return_value=mock_loader,
         ):
             result = state.get_head_loader()
@@ -1457,7 +1457,7 @@ class TestGetSliceJsonFullCoverage:
 
         with (
             patch.object(state, "get_pyvista_3d", return_value=mock_pv),
-            patch("pyiwfm.visualization.webapi.slicing.SlicingController") as mock_slicer_cls,
+            patch("pyiwfm.io.slicing.SlicingController") as mock_slicer_cls,
         ):
             mock_slicer = mock_slicer_cls.return_value
             mock_slicer.normalized_to_position_along.return_value = (50.0, 0.0, 0.0)

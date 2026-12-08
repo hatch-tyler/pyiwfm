@@ -6,7 +6,7 @@
 
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { BudgetUnitsMetadata } from '../../api/client';
 import { computeCumulativeDeparture } from './budgetAnalysis';
 import {

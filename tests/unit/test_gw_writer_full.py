@@ -1,5 +1,5 @@
 """
-Comprehensive tests for pyiwfm.io.gw_writer module.
+Comprehensive tests for pyiwfm.io.groundwater.writer module.
 
 Tests the groundwater component writer for IWFM models.
 """
@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from pyiwfm.io.gw_writer import (
+from pyiwfm.io.groundwater.writer import (
     GWComponentWriter,
     GWWriterConfig,
     write_gw_component,
@@ -145,6 +145,7 @@ def mock_model_full_gw(mock_model):
 
     # Aquifer parameters
     params = MagicMock()
+    params.aquitard_kv = None  # unset, as in AquiferParameters
     params.kh = np.ones((10, 2)) * 10.0
     params.kv = np.ones((10, 2)) * 1.0
     params.specific_storage = np.ones((10, 2)) * 1e-5
@@ -366,9 +367,9 @@ class TestGWComponentWriterWriteMain:
 
         content = path.read_text()
 
-        # Should have default parameters (1.0 for Kh, 0.1 for Kv)
-        assert "1.0000" in content
-        assert "0.1000" in content
+        # A row per node with defaults: Kh 1, Ss 1e-6, Sy 0.1, aquitard Kv 0.1, Kv 0.1
+        rows = [ln.split() for ln in content.splitlines() if ln.startswith("    1  ")]
+        assert [float(v) for v in rows[0][1:]] == [1.0, 1e-6, 0.1, 0.1, 0.1]
 
     def test_write_main_references_component_files(self, mock_model_full_gw, config):
         """Test write_main references other component files."""
@@ -542,13 +543,12 @@ class TestGWComponentWriterWriteSubsidence:
         assert path.exists()
         content = path.read_text()
 
-        assert "SUBSIDENCE PARAMETERS FILE" in content
-        assert "NSUBSIDENCE" in content
-        assert "1" in content  # One subsidence location
-
-        # Check subsidence data
-        assert "3" in content  # element
-        assert "80.0000" in content  # preconsolidation head
+        # IWFM v4.0 format: node ID, Se, Si, b, b_min, precompaction head
+        assert "#4.0" in content
+        rows = [ln.split() for ln in content.splitlines() if ln[:1] == " " and "/" not in ln]
+        values = [float(v) for v in rows[-1]]
+        assert values[:3] == [3, 1e-5, 1e-4]
+        assert values[5] == 80.0
 
     def test_write_subsidence_empty(self, mock_model_with_gw, config):
         """Test writing subsidence file with no subsidence."""

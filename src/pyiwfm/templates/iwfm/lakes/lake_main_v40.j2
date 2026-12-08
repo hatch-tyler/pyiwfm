@@ -36,7 +36,7 @@ C-------------------------------------------------------------------------------
 C   IL       CLAKE      DLAKE      ICHLMAX    ICETLK   ICPCPLK   NAMELK
 C-------------------------------------------------------------------------------
 {% for lake in lake_data %}
-    {{ lake.id | fortran_int(5) }}     {{ lake.conductivity | fortran_float(4, 1) }}      {{ lake.thickness | fortran_float(3, 1) }}          {{ lake.ichlmax }}          {{ lake.icetlk }}        {{ lake.icpcplk }}       {{ lake.name }}
+    {{ lake.id | fortran_int(5) }}     {{ "%12.6g" | format(lake.conductivity) }}  {{ "%12.6g" | format(lake.thickness) }}          {{ lake.ichlmax }}          {{ lake.icetlk }}        {{ lake.icpcplk }}       {{ lake.name }}
 {% endfor %}
 C*******************************************************************************
 C                           Initial Lake Elevations
@@ -49,5 +49,5 @@ C-------------------------------------------------------------------------------
 C    ILAKE     HLAKE
 C-------------------------------------------------------------------------------
 {% for lake in lake_data %}
-       {{ lake.id }}       {{ lake.initial_elevation | fortran_float(8, 1) }}
+       {{ lake.id }}       {{ "%14.8g" | format(lake.initial_elevation) }}
 {% endfor %}

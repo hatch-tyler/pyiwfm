@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from pyiwfm.components.groundwater import AppGW, AquiferParameters
-from pyiwfm.core.exceptions import FileFormatError
+from pyiwfm.core.exceptions import ComponentError, FileFormatError
 from pyiwfm.core.mesh import AppGrid, Element, Node
 from pyiwfm.core.model import IWFMModel, _apply_kh_anomalies, _apply_parametric_grids
 from pyiwfm.io.groundwater import KhAnomalyEntry
@@ -422,8 +422,8 @@ class TestFromPreprocessor:
                 "pyiwfm.io.preprocessor.read_preprocessor_main",
                 return_value=pp_config,
             ),
-            patch("pyiwfm.io.ascii.read_nodes", return_value=nodes),
-            patch("pyiwfm.io.ascii.read_elements", return_value=elements),
+            patch("pyiwfm.io.preprocessor.mesh.read_nodes", return_value=nodes),
+            patch("pyiwfm.io.preprocessor.mesh.read_elements", return_value=elements),
             patch("pyiwfm.core.mesh.AppGrid", return_value=mesh_mock),
         )
 
@@ -455,7 +455,7 @@ class TestFromPreprocessor:
                 return_value=mock_pp_config,
             ),
             patch(
-                "pyiwfm.io.ascii.read_nodes",
+                "pyiwfm.io.preprocessor.mesh.read_nodes",
                 return_value={1: MagicMock()},
             ),
         ):
@@ -608,7 +608,7 @@ class TestFromPreprocessor:
             patches[2],
             patches[3],
             patch(
-                "pyiwfm.io.ascii.read_stratigraphy",
+                "pyiwfm.io.preprocessor.mesh.read_stratigraphy",
                 return_value=mock_strat,
             ),
         ):
@@ -899,7 +899,7 @@ class TestFromSimWithPP_Groundwater:
                 return_value=gw_config,
             ),
             patch(
-                "pyiwfm.io.gw_boundary.GWBoundaryReader.read",
+                "pyiwfm.io.groundwater.boundary.GWBoundaryReader.read",
                 return_value=bc_config,
             ),
         ):
@@ -956,7 +956,7 @@ class TestFromSimWithPP_Groundwater:
                 return_value=gw_config,
             ),
             patch(
-                "pyiwfm.io.gw_pumping.PumpingReader.read",
+                "pyiwfm.io.groundwater.pumping.PumpingReader.read",
                 return_value=pump_config,
             ),
         ):
@@ -1006,7 +1006,7 @@ class TestFromSimWithPP_Groundwater:
                 return_value=gw_config,
             ),
             patch(
-                "pyiwfm.io.gw_pumping.PumpingReader.read",
+                "pyiwfm.io.groundwater.pumping.PumpingReader.read",
                 side_effect=ValueError("bad pump file"),
             ),
             patch(
@@ -1069,7 +1069,7 @@ class TestFromSimWithPP_Groundwater:
                 return_value=gw_config,
             ),
             patch(
-                "pyiwfm.io.gw_tiledrain.TileDrainReader.read",
+                "pyiwfm.io.groundwater.tiledrain.TileDrainReader.read",
                 return_value=td_config,
             ),
         ):
@@ -1120,7 +1120,7 @@ class TestFromSimWithPP_Groundwater:
                 return_value=gw_config,
             ),
             patch(
-                "pyiwfm.io.gw_subsidence.SubsidenceReader.read",
+                "pyiwfm.io.groundwater.subsidence.SubsidenceReader.read",
                 return_value=subs_config,
             ),
         ):
@@ -1584,7 +1584,7 @@ class TestFromSimWithPP_Streams:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_diversion.DiversionSpecReader.read",
+                "pyiwfm.io.streams.diversion.DiversionSpecReader.read",
                 return_value=div_config,
             ),
         ):
@@ -1661,7 +1661,7 @@ class TestFromSimWithPP_Streams:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_bypass.BypassSpecReader.read",
+                "pyiwfm.io.streams.bypass.BypassSpecReader.read",
                 return_value=byp_config,
             ),
         ):
@@ -1812,7 +1812,7 @@ class TestFromSimWithPP_Streams:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_inflow.InflowReader.read",
+                "pyiwfm.io.streams.inflow.InflowReader.read",
                 return_value=inflow_config,
             ),
         ):
@@ -2274,7 +2274,7 @@ class TestSummaryAndValidation:
     def test_validate_components_with_small_watersheds(self) -> None:
         """validate_components calls validate on small_watersheds."""
         sw = MagicMock()
-        sw.validate.side_effect = ValueError("sw invalid")
+        sw.validate.side_effect = ComponentError("sw invalid")
         model = IWFMModel(name="Test", small_watersheds=sw)
         warnings = model.validate_components()
         assert any("Small watershed" in w for w in warnings)
@@ -2282,7 +2282,7 @@ class TestSummaryAndValidation:
     def test_validate_components_with_unsaturated_zone(self) -> None:
         """validate_components calls validate on unsaturated_zone."""
         uz = MagicMock()
-        uz.validate.side_effect = ValueError("uz invalid")
+        uz.validate.side_effect = ComponentError("uz invalid")
         model = IWFMModel(name="Test", unsaturated_zone=uz)
         warnings = model.validate_components()
         assert any("Unsaturated zone" in w for w in warnings)
@@ -2317,9 +2317,9 @@ class TestSummaryAndValidation:
     def test_validate_components_multiple_failures(self) -> None:
         """Multiple component validation failures all reported."""
         gw = MagicMock()
-        gw.validate.side_effect = ValueError("gw fail")
+        gw.validate.side_effect = ComponentError("gw fail")
         streams = MagicMock()
-        streams.validate.side_effect = ValueError("stream fail")
+        streams.validate.side_effect = ComponentError("stream fail")
         model = IWFMModel(name="Test", groundwater=gw, streams=streams)
         warnings = model.validate_components()
         assert len(warnings) == 2
@@ -2518,7 +2518,7 @@ class TestStreamDeepLoading:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_bypass.BypassSpecReader.read",
+                "pyiwfm.io.streams.bypass.BypassSpecReader.read",
                 return_value=byp_config,
             ),
         ):
@@ -2575,7 +2575,7 @@ class TestStreamDeepLoading:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_bypass.BypassSpecReader.read",
+                "pyiwfm.io.streams.bypass.BypassSpecReader.read",
                 return_value=byp_config,
             ),
         ):
@@ -2630,7 +2630,7 @@ class TestStreamDeepLoading:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_bypass.BypassSpecReader.read",
+                "pyiwfm.io.streams.bypass.BypassSpecReader.read",
                 return_value=byp_config,
             ),
         ):
@@ -2664,7 +2664,7 @@ class TestStreamDeepLoading:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_diversion.DiversionSpecReader.read",
+                "pyiwfm.io.streams.diversion.DiversionSpecReader.read",
                 side_effect=ValueError("bad div file"),
             ),
         ):
@@ -2699,7 +2699,7 @@ class TestStreamDeepLoading:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_bypass.BypassSpecReader.read",
+                "pyiwfm.io.streams.bypass.BypassSpecReader.read",
                 side_effect=ValueError("bad bypass file"),
             ),
         ):
@@ -2732,7 +2732,7 @@ class TestStreamDeepLoading:
                 return_value=stream_config,
             ),
             patch(
-                "pyiwfm.io.stream_inflow.InflowReader.read",
+                "pyiwfm.io.streams.inflow.InflowReader.read",
                 side_effect=ValueError("bad inflow file"),
             ),
         ):
@@ -3349,19 +3349,19 @@ class TestRootZoneDeepLoading:
                 return_value=rz_config,
             ),
             patch(
-                "pyiwfm.io.rootzone_v4x.NonPondedCropReaderV4x.read",
+                "pyiwfm.io.rootzone.v4x.NonPondedCropReaderV4x.read",
                 return_value=mock_np_config,
             ),
             patch(
-                "pyiwfm.io.rootzone_v4x.PondedCropReaderV4x.read",
+                "pyiwfm.io.rootzone.v4x.PondedCropReaderV4x.read",
                 return_value=mock_pd_config,
             ),
             patch(
-                "pyiwfm.io.rootzone_v4x.UrbanReaderV4x.read",
+                "pyiwfm.io.rootzone.v4x.UrbanReaderV4x.read",
                 return_value=mock_ur_config,
             ),
             patch(
-                "pyiwfm.io.rootzone_v4x.NativeRiparianReaderV4x.read",
+                "pyiwfm.io.rootzone.v4x.NativeRiparianReaderV4x.read",
                 return_value=mock_nv_config,
             ),
         ):
@@ -3400,7 +3400,7 @@ class TestRootZoneDeepLoading:
                 return_value=rz_config,
             ),
             patch(
-                "pyiwfm.io.rootzone_v4x.NonPondedCropReaderV4x",
+                "pyiwfm.io.rootzone.v4x.NonPondedCropReaderV4x",
                 side_effect=ImportError("rootzone_v4x not available"),
             ),
         ):

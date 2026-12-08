@@ -1,4 +1,4 @@
-"""Tests for pyiwfm.io.gw_subsidence_writer module.
+"""Tests for pyiwfm.io.groundwater.subsidence_writer module.
 
 Covers write_subsidence_main (v4.0 and v5.0), write_subsidence_ic,
 write_gw_subsidence wrapper, _write_subsidence_params (v4.0 vs v5.0
@@ -12,13 +12,13 @@ from pathlib import Path
 
 import numpy as np
 
-from pyiwfm.io.gw_subsidence import (
+from pyiwfm.io.groundwater.subsidence import (
     ParametricSubsidenceData,
     SubsidenceConfig,
     SubsidenceHydrographSpec,
     SubsidenceNodeParams,
 )
-from pyiwfm.io.gw_subsidence_writer import (
+from pyiwfm.io.groundwater.subsidence_writer import (
     write_gw_subsidence,
     write_subsidence_ic,
     write_subsidence_main,
@@ -27,6 +27,20 @@ from pyiwfm.io.gw_subsidence_writer import (
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _numbers(text: str) -> set[float]:
+    """All numeric tokens in the data part (before any ``/``) of each line."""
+    values: set[float] = set()
+    for line in text.splitlines():
+        if line.startswith(("C", "#")):
+            continue
+        for token in line.split("/")[0].split():
+            try:
+                values.add(float(token))
+            except ValueError:
+                pass
+    return values
 
 
 def _make_node_params(
@@ -161,8 +175,34 @@ class TestWriteSubsidenceMainV40:
         cfg = _make_config_v40(conversion_factors=factors)
         result = write_subsidence_main(cfg, tmp_path / "subs.dat")
         text = result.read_text()
-        for f in factors:
-            assert f"{f:>12.6f}" in text
+        line = next(ln for ln in text.splitlines() if "/ Conversion factors" in ln)
+        assert [float(v) for v in line.split("/")[0].split()] == factors
+
+    def test_small_values_keep_precision(self, tmp_path: Path) -> None:
+        """Storage coefficients below 1e-6 must not be rounded to zero."""
+        params = [
+            _make_node_params(
+                node_id=1, n_layers=1, elastic=3.0e-7, inelastic=1.5e-5, kv=2.5e-8, neq=1.0
+            )
+        ]
+        cfg = _make_config_v50(
+            node_params=params,
+            n_nodes=1,
+            n_layers=1,
+            n_parametric_grids=0,
+            conversion_factors=[1.0] * 7,
+        )
+        text = write_subsidence_main(cfg, tmp_path / "subs.dat").read_text()
+        values = _numbers(text)
+        assert {3.0e-7, 1.5e-5, 2.5e-8} <= values
+
+    def test_v50_interbed_dz_precedes_nouts(self, tmp_path: Path) -> None:
+        """IWFM v5.0 reads the interbed DZ right after the output unit."""
+        text = write_subsidence_main(_make_config_v50(interbed_dz=2.0), tmp_path / "s.dat")
+        lines = [ln for ln in text.read_text().splitlines() if "/" in ln]
+        tags = [ln.split("/", 1)[1].strip() for ln in lines]
+        assert tags.index("Output unit") + 1 == tags.index("Interbed DZ")
+        assert tags.index("Interbed DZ") + 1 == tags.index("NOUTS")
 
     def test_no_interbed_dz_for_v40(self, tmp_path: Path) -> None:
         """v4.0 should NOT write the Interbed DZ line."""
@@ -213,7 +253,7 @@ class TestWriteSubsidenceMainV50:
         cfg = _make_config_v50(interbed_dz=7.5)
         result = write_subsidence_main(cfg, tmp_path / "subs.dat")
         text = result.read_text()
-        assert "7.5" in text
+        assert 7.5 in _numbers(text)
         assert "Interbed DZ" in text
 
     def test_v50_node_params_include_kv_neq(self, tmp_path: Path) -> None:
@@ -256,7 +296,7 @@ class TestWriteSubsidenceMainV50:
         cfg = _make_config_v50(conversion_factors=factors)
         result = write_subsidence_main(cfg, tmp_path / "subs.dat")
         text = result.read_text()
-        assert "2.000000" in text
+        assert 2.0 in _numbers(text)
 
 
 # ---------------------------------------------------------------------------
@@ -290,11 +330,11 @@ class TestWriteSubsidenceParams:
         result = write_subsidence_main(cfg, tmp_path / "subs.dat")
         text = result.read_text()
         # elastic: 2.0 / 2.0 = 1.0
-        assert "1.000000" in text
+        assert 1.0 in _numbers(text)
         # inelastic: 6.0 / 3.0 = 2.0
-        assert "2.000000" in text
+        assert 2.0 in _numbers(text)
         # thick: 12.0 / 4.0 = 3.0
-        assert "3.000000" in text
+        assert 3.0 in _numbers(text)
         # thick_min: 4.0 / 2.0 = 2.0 (already covered)
         # precompact: 10.0 / 5.0 = 2.0 (already covered)
 
@@ -324,9 +364,9 @@ class TestWriteSubsidenceParams:
         result = write_subsidence_main(cfg, tmp_path / "subs.dat")
         text = result.read_text()
         # kv: 6.0 / 3.0 = 2.0
-        assert "2.000000" in text
+        assert 2.0 in _numbers(text)
         # neq is NOT divided by a factor; it should appear as 2.0
-        assert "2.0" in text
+        assert 2.0 in _numbers(text)
 
     def test_multi_layer_first_row_has_node_id(self, tmp_path: Path) -> None:
         """First layer row includes node ID; second layer row does not."""
@@ -388,8 +428,8 @@ class TestHydrographSection:
         assert "/ FACTXY" in text
         assert "/ SUBHYDOUTFL" in text or "hyd_out.dat" in text
         # x = 100.0 / 2.0 = 50.0; y = 200.0 / 2.0 = 100.0
-        assert "50.0" in text
-        assert "100.0" in text
+        assert 50.0 in _numbers(text)
+        assert 100.0 in _numbers(text)
         assert "WELL_A" in text
 
     def test_hydtyp_one_node_format(self, tmp_path: Path) -> None:
@@ -418,8 +458,8 @@ class TestHydrographSection:
         )
         result = write_subsidence_main(cfg, tmp_path / "subs.dat")
         text = result.read_text()
-        assert "300.0" in text
-        assert "400.0" in text
+        assert 300.0 in _numbers(text)
+        assert 400.0 in _numbers(text)
 
     def test_multiple_hydrograph_specs(self, tmp_path: Path) -> None:
         specs = [
@@ -434,8 +474,8 @@ class TestHydrographSection:
         )
         result = write_subsidence_main(cfg, tmp_path / "subs.dat")
         text = result.read_text()
-        assert "10.0" in text
-        assert "20.0" in text
+        assert 10.0 in _numbers(text)
+        assert 20.0 in _numbers(text)
         assert "55" in text
 
     def test_raw_hyd_output_path(self, tmp_path: Path) -> None:
@@ -488,8 +528,8 @@ class TestParametricGrids:
         assert "/ NDP" in text
         assert "/ NEP" in text
         # Node coordinates (reversed by FX=1.0)
-        assert "100.0" in text
-        assert "200.0" in text
+        assert 100.0 in _numbers(text)
+        assert 200.0 in _numbers(text)
 
     def test_parametric_grid_element_indices_one_based(self, tmp_path: Path) -> None:
         """Element vertex indices are written as 1-based (v + 1)."""
@@ -585,15 +625,15 @@ class TestWriteSubsidenceIC:
         assert "C  IWFM Subsidence Initial Conditions" in text
         assert "/ IC conversion factor" in text
         # Node 1: 10, 20, 50, 60
-        assert "10.0000" in text
-        assert "20.0000" in text
-        assert "50.0000" in text
-        assert "60.0000" in text
+        assert 10.0 in _numbers(text)
+        assert 20.0 in _numbers(text)
+        assert 50.0 in _numbers(text)
+        assert 60.0 in _numbers(text)
         # Node 2: 30, 40, 70, 80
-        assert "30.0000" in text
-        assert "40.0000" in text
-        assert "70.0000" in text
-        assert "80.0000" in text
+        assert 30.0 in _numbers(text)
+        assert 40.0 in _numbers(text)
+        assert 70.0 in _numbers(text)
+        assert 80.0 in _numbers(text)
 
     def test_ic_factor_division(self, tmp_path: Path) -> None:
         """IC values are divided by ic_factor before writing."""
@@ -607,8 +647,8 @@ class TestWriteSubsidenceIC:
         result = write_subsidence_ic(cfg, tmp_path / "ic.dat")
         text = result.read_text()
         # 20.0 / 2.0 = 10.0; 100.0 / 2.0 = 50.0
-        assert "10.0000" in text
-        assert "50.0000" in text
+        assert 10.0 in _numbers(text)
+        assert 50.0 in _numbers(text)
 
     def test_ic_factor_zero_fallback(self, tmp_path: Path) -> None:
         """When ic_factor=0, fallback to 1.0 (no division by zero)."""
@@ -622,8 +662,8 @@ class TestWriteSubsidenceIC:
         result = write_subsidence_ic(cfg, tmp_path / "ic.dat")
         text = result.read_text()
         # 0.0 factor -> ic_factor set to 1.0 in writer, so raw values used
-        assert "7.0000" in text
-        assert "13.0000" in text
+        assert 7.0 in _numbers(text)
+        assert 13.0 in _numbers(text)
 
     def test_node_ids_one_based(self, tmp_path: Path) -> None:
         """Node IDs are written as 1-based (i+1)."""

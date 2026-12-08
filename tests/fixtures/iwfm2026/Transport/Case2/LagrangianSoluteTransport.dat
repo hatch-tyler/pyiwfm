@@ -1,0 +1,150 @@
+C*******************************************************************************
+C
+C                  INTEGRATED WATER FLOW MODEL (IWFM)
+C
+C*******************************************************************************
+C
+C                  LAGRANGIAN SOLUTE TRANSPORT DATA FILE
+C                          Transport Component
+C               
+C
+C             Project:  IWFM Public Release
+C                       California Department of Water Resources
+C                       October, 2026
+C             Filename: LagrangianSoluteTransport.dat
+C             
+C*******************************************************************************
+C                         File Description:
+C
+C   This data file contains data required to run solute transport simulation
+C   using Lagrangian parcel method and output file name for results
+C
+C*******************************************************************************
+C                     Simulation Time Related Data
+C
+C   NTSKIP ; Number of timesteps to skip between each simulation result output
+C   BDT    ; Beginning simulation date and time
+C             * Use MM/DD/YYYY_hh:mm format (midnight is 24:00)
+C   EDT    ; Ending simulation date and time
+C             * Use MM/DD/YYYY_hh:mm format (midnight is 24:00)
+C
+C-------------------------------------------------------------------------------
+C    VALUE                   DESCRIPTION                     
+C-------------------------------------------------------------------------------
+     12                      / NTSKIP  
+     09/30/1990_24:00        / BDT                 
+     09/30/2020_24:00        / EDT      
+C-------------------------------------------------------------------------------
+C                             Domain Data 
+C
+C   The following is related to solute transport domain data, which can be full 
+C   flow domain or a sub-domain of the flow model domain. 
+C
+C   DX ; Grid size in East direction for calculating horizontal concentration; [L] 
+C   DY ; Grid size in North direction for calculating horizontal concentration; [L]  
+C
+C-------------------------------------------------------------------------------
+C    VALUE                         DESCRIPTION                     
+C-------------------------------------------------------------------------------
+     500.0                         / DX 
+     500.0                         / DY
+C-------------------------------------------------------------------------------
+C   Coordinates of lower left corner of the domain:
+C
+C     X_LWRLFT ; X coordinate of the lower left corner of the domain; [L]
+C     Y_LWRLFT ; Y coordinate of the lower left corner of the domain; [L]
+C     Z_LWRLFT ; Z coordinate of the lower left corner of the domain; [L]
+C
+C-------------------------------------------------------------------------------
+C    X_LWRLFT     Y_LWRLFT     Z_LWRLFT
+C-------------------------------------------------------------------------------
+     1804440.0    14435520.0   0.0                         
+C-------------------------------------------------------------------------------
+C   Coordinates of upper right corner of the domain:
+C
+C     X_UPRRGT ; X coordinate of the upper right corner of the domain; [L]
+C     Y_UPRRGT ; Y coordinate of the upper right corner of the domain; [L]
+C     Z_UPRRGT ; Z coordinate of the upper right corner of the domain; [L]
+C
+C-------------------------------------------------------------------------------
+C    X_UPRRGT     Y_UPRRGT     Z_UPRRGT
+C-------------------------------------------------------------------------------
+     1935672.0    14566752.0   1000.00        
+C-------------------------------------------------------------------------------
+C                        Particle Data  
+C
+C   NUMPAR   ; Number of Lagrangian parcels used
+C   FACTCONC ; Output concentration conversion factor
+C               * Contaminant concentration unit should be in [M/L3], mass of  
+C                 solute per unit volume of water
+C               * Length unit should be consistent with the flow model unit,
+C                 e.g. feet or meters, mass should be in kg or g
+C
+C   If output is desired in kg/m3, when input is in kg/m3               => FACTCONC=1.0
+C   If output is desired in kg/ft3, when input is in kg/ft3             => FACTCONC=1.0
+C   If output is desired in g/m3 (or ppm=mg/l), when input is in ppm    => FACTCONC=1.0 
+C   If output is desired in g/m3 (or ppm=mg/l), when input is in kg/m3  => FACTCONC=1000.0
+C   If output is desired in g/m3 (or ppm=mg/l), when input is in kg/ft3 => FACTCONC=35315.0
+C
+C-------------------------------------------------------------------------------
+C    VALUE                         DESCRIPTION                     
+C-------------------------------------------------------------------------------         
+     100000                        / NUMPAR           
+     35315.0                       / FACTCONC               
+C-------------------------------------------------------------------------------
+C                            Source Data
+C
+C   The following section includes spill source data including their location, 
+C   model element number, concentration, volume flow rate, start time and end 
+C   time of the spill. If a source has time varying discharge, then it needs to 
+C   be specified as multiple sources, with same release location but with different 
+C   source concentration, flow rate, start and end time.
+C
+C   NUMSRC    ; Number of contaminant sources
+C   X_SRC     ; X coordinate of source; [L] 
+C   Y_SRC     ; Y coordinate of source; [L]  
+C   Z_SRC     ; Z coordinate of source; [L] 
+C   CONC_SRC  ; Source concentration; [M/L3]
+C                * Note: M should be in kg 
+C   Q_SRC     ; Source flow rate; [L3/T]       
+C   TSTART_SRC; Beginning date and time for the source
+C                * Use MM/DD/YYYY_hh:mm format (midnight is 24:00)
+C   TEND_SRC  ; Ending date and time for the source
+C                * Use MM/DD/YYYY_hh:mm format(midnight is 24:00)
+C
+C-------------------------------------------------------------------------------
+C    VALUE                         DESCRIPTION                     
+C-------------------------------------------------------------------------------         
+     20                            / NUMSRC
+C-------------------------------------------------------------------------------
+C  X_SRC       Y_SRC      Z_SRC   CONC_SRC   Q_SRC   TSTART_SRC          TEND_SRC        
+C-------------------------------------------------------------------------------    
+1878000.00  14514000.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514100.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514200.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514300.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514400.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514500.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514600.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514700.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514800.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878000.00  14514900.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514000.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514100.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514200.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514300.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514400.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514500.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514600.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514700.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514800.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+1878500.00  14514900.00   250.0   100.0      50.0   09/30/1990_24:00    09/30/2020_24:00  
+C*******************************************************************************
+C                  Output Data File Name
+C
+C   STROFL ; Solute transport simulation results output filename (max. 1000 characters)
+C
+C-------------------------------------------------------------------------------
+C    VALUE                                      DESCRIPTION                     
+C-------------------------------------------------------------------------------         
+     ..\Results\SoluteTranspResults.out         / STROFL 

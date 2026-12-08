@@ -186,11 +186,10 @@ class TestStreamMainFileReaderV50:
             1.0                                 / FACTK
             1DAY                                / TUNITSK
             1.0                                 / FACTL
+            1
             C  IR  CSTRM  DSTRM  (v5.0 = 3 cols)
             1   0.01   0.5
             2   0.02   0.6
-            C ---- INTRCTYPE ----
-            1
             C ---- cross-section data (v5.0) ----
             1.0                                 / FACTN
             1.0                                 / FACTLT
@@ -451,7 +450,7 @@ class TestStreamMainFileReaderEdgeCases:
 
     def test_resolve_absolute_path(self, tmp_path: Path) -> None:
         """Absolute path is returned as-is."""
-        from pyiwfm.io.iwfm_reader import resolve_path
+        from pyiwfm.io.ascii.reader import resolve_path
 
         abs_path = tmp_path / "absolute" / "path" / "file.dat"
         result = resolve_path(tmp_path, str(abs_path))
@@ -471,7 +470,7 @@ class TestStreamMainFileReaderEdgeCases:
         )
         reader = StreamMainFileReader()
         # Directly test _read_version
-        with open(fpath) as f:
+        with open(fpath, encoding="utf-8") as f:
             version = reader._read_version(f)
         # The blank lines are skipped, comment is skipped, then #4.2 found
         assert version == "4.2"
@@ -488,7 +487,7 @@ class TestStreamMainFileReaderEdgeCases:
             """,
         )
         reader = StreamMainFileReader()
-        with open(fpath) as f:
+        with open(fpath, encoding="utf-8") as f:
             version = reader._read_version(f)
         # "4.2" doesn't start with # and is not a comment -> break -> return ""
         assert version == ""
@@ -756,8 +755,8 @@ class TestStreamMainFileReaderCrossSection:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             bad_factn
             """,
         )
@@ -785,8 +784,8 @@ class TestStreamMainFileReaderCrossSection:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             bad_factlt
             1   100.0   5.0   2.0   0.035   10.0
@@ -820,8 +819,8 @@ class TestStreamMainFileReaderCrossSection:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -861,8 +860,8 @@ class TestStreamMainFileReaderInitialConditions:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -894,8 +893,8 @@ class TestStreamMainFileReaderInitialConditions:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -930,8 +929,8 @@ class TestStreamMainFileReaderInitialConditions:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -969,8 +968,8 @@ class TestStreamMainFileReaderInitialConditions:
             1.0
             1DAY
             1.0
-            1   0.01   0.5
             1
+            1   0.01   0.5
             1.0
             1.0
             1   100.0   5.0   2.0   0.035   10.0
@@ -1202,7 +1201,7 @@ class TestStreamSpecReader:
             bad_nrh
             """,
         )
-        with pytest.raises(FileFormatError, match="Invalid NRH"):
+        with pytest.raises(FileFormatError, match="NRH"):
             StreamSpecReader().read(fpath)
 
     def test_invalid_nrtb_raises(self, tmp_path: Path) -> None:
@@ -1216,7 +1215,7 @@ class TestStreamSpecReader:
             bad_nrtb
             """,
         )
-        with pytest.raises(FileFormatError, match="Invalid NRTB"):
+        with pytest.raises(FileFormatError, match="NRTB"):
             StreamSpecReader().read(fpath)
 
     def test_reach_header_too_short_raises(self, tmp_path: Path) -> None:
@@ -1231,7 +1230,7 @@ class TestStreamSpecReader:
             1   2
             """,
         )
-        with pytest.raises(FileFormatError, match="Invalid reach header"):
+        with pytest.raises(FileFormatError, match="reach"):
             StreamSpecReader().read(fpath)
 
     def test_rating_table_invalid_values(self, tmp_path: Path) -> None:

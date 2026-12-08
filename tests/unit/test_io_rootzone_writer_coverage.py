@@ -1,4 +1,4 @@
-"""Coverage tests for pyiwfm.io.rootzone_writer module.
+"""Coverage tests for pyiwfm.io.rootzone.writer module.
 
 Targets uncovered branches and edge cases including:
 - RootZoneWriterConfig defaults and properties
@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from pyiwfm.io.rootzone_writer import (
+from pyiwfm.io.rootzone.writer import (
     RootZoneComponentWriter,
     RootZoneWriterConfig,
     _sp_val,
@@ -319,7 +319,7 @@ class TestRootZoneWriterMisc:
         self, tmp_path: Path, bare_model: MagicMock, mock_engine: MagicMock
     ) -> None:
         """write_rootzone_component() convenience function works."""
-        with patch("pyiwfm.io.rootzone_writer.TemplateEngine", return_value=mock_engine):
+        with patch("pyiwfm.io.rootzone.writer.TemplateEngine", return_value=mock_engine):
             results = write_rootzone_component(bare_model, tmp_path)
         assert "main" in results
 
@@ -330,7 +330,7 @@ class TestRootZoneWriterMisc:
         config = RootZoneWriterConfig(output_dir=tmp_path, version="4.0")
         new_dir = tmp_path / "out2"
         new_dir.mkdir()
-        with patch("pyiwfm.io.rootzone_writer.TemplateEngine", return_value=mock_engine):
+        with patch("pyiwfm.io.rootzone.writer.TemplateEngine", return_value=mock_engine):
             results = write_rootzone_component(bare_model, new_dir, config=config)
         assert config.output_dir == new_dir
         assert "main" in results
@@ -348,6 +348,7 @@ class TestWriteAllSubComponents:
     def model_with_all_configs(self):
         """Model with rootzone where all four land-use configs are non-None."""
         model = MagicMock()
+        model.source_files = {}  # built in Python
 
         elem1 = MagicMock()
         elem1.id = 1
@@ -369,10 +370,10 @@ class TestWriteAllSubComponents:
         model.rootzone = rootzone
         return model
 
-    @patch("pyiwfm.io.rootzone_v4x.NativeRiparianWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.UrbanWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.PondedCropWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.NonPondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NativeRiparianWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.UrbanWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.PondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NonPondedCropWriterV4x")
     def test_nonponded_branch(
         self,
         MockNonPonded,
@@ -392,10 +393,10 @@ class TestWriteAllSubComponents:
         assert "nonponded" in results
         assert results["nonponded"] == config.rootzone_dir / "NonPondedAg.dat"
 
-    @patch("pyiwfm.io.rootzone_v4x.NativeRiparianWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.UrbanWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.PondedCropWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.NonPondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NativeRiparianWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.UrbanWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.PondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NonPondedCropWriterV4x")
     def test_ponded_branch(
         self,
         MockNonPonded,
@@ -415,10 +416,10 @@ class TestWriteAllSubComponents:
         assert "ponded" in results
         assert results["ponded"] == config.rootzone_dir / "PondedAg.dat"
 
-    @patch("pyiwfm.io.rootzone_v4x.NativeRiparianWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.UrbanWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.PondedCropWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.NonPondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NativeRiparianWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.UrbanWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.PondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NonPondedCropWriterV4x")
     def test_urban_branch(
         self,
         MockNonPonded,
@@ -438,10 +439,10 @@ class TestWriteAllSubComponents:
         assert "urban" in results
         assert results["urban"] == config.rootzone_dir / "UrbanLandUse.dat"
 
-    @patch("pyiwfm.io.rootzone_v4x.NativeRiparianWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.UrbanWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.PondedCropWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.NonPondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NativeRiparianWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.UrbanWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.PondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NonPondedCropWriterV4x")
     def test_native_riparian_branch(
         self,
         MockNonPonded,
@@ -461,10 +462,10 @@ class TestWriteAllSubComponents:
         assert "native_riparian" in results
         assert results["native_riparian"] == config.rootzone_dir / "NativeRiparian.dat"
 
-    @patch("pyiwfm.io.rootzone_v4x.NativeRiparianWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.UrbanWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.PondedCropWriterV4x")
-    @patch("pyiwfm.io.rootzone_v4x.NonPondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NativeRiparianWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.UrbanWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.PondedCropWriterV4x")
+    @patch("pyiwfm.io.rootzone.v4x.NonPondedCropWriterV4x")
     def test_all_four_sub_writers_called(
         self,
         MockNonPonded,
@@ -636,11 +637,11 @@ class TestTimeSeriesMethods:
 
         with (
             patch(
-                f"pyiwfm.io.timeseries_writer.{config_maker_name}",
+                f"pyiwfm.io.timeseries.writer.{config_maker_name}",
                 return_value=mock_ts_config,
             ) as mock_maker,
             patch(
-                "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+                "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
                 return_value=mock_ts_writer_instance,
             ) as MockTSWriter,
         ):
@@ -679,11 +680,11 @@ class TestTimeSeriesMethods:
 
         with (
             patch(
-                f"pyiwfm.io.timeseries_writer.{config_maker_name}",
+                f"pyiwfm.io.timeseries.writer.{config_maker_name}",
                 return_value=mock_ts_config,
             ) as mock_maker,
             patch(
-                "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+                "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
                 return_value=mock_ts_writer_instance,
             ),
         ):
@@ -702,11 +703,11 @@ class TestTimeSeriesMethods:
 
         with (
             patch(
-                "pyiwfm.io.timeseries_writer.make_crop_coeff_ts_config",
+                "pyiwfm.io.timeseries.writer.make_crop_coeff_ts_config",
                 return_value=mock_ts_config,
             ) as mock_maker,
             patch(
-                "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+                "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
                 return_value=mock_ts_writer_instance,
             ),
         ):
@@ -739,35 +740,35 @@ class TestTimeSeriesMethods:
         # Patch all config makers to avoid import issues
         with (
             patch(
-                "pyiwfm.io.timeseries_writer.make_precip_ts_config",
+                "pyiwfm.io.timeseries.writer.make_precip_ts_config",
                 return_value=mock_ts_config,
             ),
             patch(
-                "pyiwfm.io.timeseries_writer.make_et_ts_config",
+                "pyiwfm.io.timeseries.writer.make_et_ts_config",
                 return_value=mock_ts_config,
             ),
             patch(
-                "pyiwfm.io.timeseries_writer.make_crop_coeff_ts_config",
+                "pyiwfm.io.timeseries.writer.make_crop_coeff_ts_config",
                 return_value=mock_ts_config,
             ),
             patch(
-                "pyiwfm.io.timeseries_writer.make_return_flow_ts_config",
+                "pyiwfm.io.timeseries.writer.make_return_flow_ts_config",
                 return_value=mock_ts_config,
             ),
             patch(
-                "pyiwfm.io.timeseries_writer.make_reuse_ts_config",
+                "pyiwfm.io.timeseries.writer.make_reuse_ts_config",
                 return_value=mock_ts_config,
             ),
             patch(
-                "pyiwfm.io.timeseries_writer.make_irig_period_ts_config",
+                "pyiwfm.io.timeseries.writer.make_irig_period_ts_config",
                 return_value=mock_ts_config,
             ),
             patch(
-                "pyiwfm.io.timeseries_writer.make_ag_water_demand_ts_config",
+                "pyiwfm.io.timeseries.writer.make_ag_water_demand_ts_config",
                 return_value=mock_ts_config,
             ),
             patch(
-                "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+                "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
                 return_value=mock_ts_writer_instance,
             ),
         ):

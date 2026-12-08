@@ -202,16 +202,15 @@ class TestIwfmValue:
 class TestIwfmPath:
     """Tests for iwfm_path filter."""
 
-    def test_forward_slashes(self) -> None:
-        """Test backslash to forward slash conversion."""
-        result = iwfm_path("C:\\Users\\test\\file.dat")
-        assert "\\" not in result
-        assert "/" in result
+    def test_backslashes(self) -> None:
+        """Separators are written as backslashes (IWFM ends a value at '/')."""
+        assert iwfm_path("dir/sub/file.dat") == r"dir\sub\file.dat"
+        assert iwfm_path(r"C:\Users\test\file.dat") == r"C:\Users\test\file.dat"
 
     def test_path_object(self) -> None:
         """Test Path object input."""
         result = iwfm_path(Path("dir/subdir/file.dat"))
-        assert "dir/subdir/file.dat" in result
+        assert result == r"dir\subdir\file.dat"
 
     def test_max_length_exceeded(self) -> None:
         """Test error on path too long."""
@@ -247,7 +246,7 @@ class TestIwfmBlankOrPath:
     def test_valid_path_formatted(self) -> None:
         """Test valid path is formatted."""
         result = iwfm_blank_or_path("dir/file.dat")
-        assert result == "dir/file.dat"
+        assert result == r"dir\file.dat"
 
 
 # =============================================================================
@@ -531,14 +530,14 @@ class TestTimeseriesRef:
     def test_basic_reference(self) -> None:
         """Test basic time series reference."""
         result = timeseries_ref("path/to/file.dat", column=2, factor=1.0)
-        assert "path/to/file.dat" in result
+        assert r"path\to\file.dat" in result
         assert "2" in result
         assert "1.000000" in result
 
     def test_path_object(self) -> None:
         """Test with Path object."""
         result = timeseries_ref(Path("dir/file.dat"))
-        assert "dir/file.dat" in result
+        assert r"dir\file.dat" in result
 
 
 class TestDssTimeseriesRef:

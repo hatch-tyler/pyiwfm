@@ -1,0 +1,38 @@
+C*******************************************************************************
+C
+C                  INTEGRATED WATER FLOW MODEL (IWFM)
+C
+C*******************************************************************************
+C
+C                       SOLUTE TRANSPORT MAIN DATA FILE
+C                            Transport Component
+C
+C               
+C             Project:  IWFM Public Release
+C                       California Department of Water Resources
+C                       October, 2026
+C             Filename: SoluteTransportMain.dat
+C             
+C*******************************************************************************
+C                         File Description:
+C
+C   This data file contains input file names and solution type required to run 
+C   solute transport simulation
+C
+C*******************************************************************************
+C                   Input and Output Data File Names
+C
+C   DISPFL ; File name for the aquifer longitudinal dispersivity (max. 1000 characters)
+C   INICONC; File name for the initial concentration of the contaminant (max. 1000 characters)
+C   SLNTYPE; Solute transport solution type
+C             * Enter 1: Lagrangian method
+C                     2: Finite Element method 
+C   STSLNFL; File name for the solute transport simulation input data (max. 1000 characters)
+C
+C-------------------------------------------------------------------------------
+C    VALUE                                          DESCRIPTION
+C-------------------------------------------------------------------------------
+     Transport\Case3\Dispersivity.dat               / DISPFL 
+     Transport\Case3\InitialConc.dat                / INICONC
+     1                                              / SLNTYPE  
+     Transport\Case3\LagrangianSoluteTransport.dat  / STSLNFL

@@ -28,9 +28,9 @@ class TestCreateApp:
 
     def test_registers_all_routers(self) -> None:
         app = create_app()
-        route_paths = [r.path for r in app.routes]
-        # Check that api routes are registered
-        api_paths = [p for p in route_paths if p.startswith("/api/")]
+        # From the OpenAPI schema: newer FastAPI keeps included routers in
+        # app.routes as objects without a .path
+        api_paths = [p for p in app.openapi()["paths"] if p.startswith("/api/")]
         assert len(api_paths) > 0
 
     def test_cors_middleware(self) -> None:
@@ -121,6 +121,7 @@ class TestLaunchViewer:
                     crs="EPSG:4326",
                     no_cache=False,
                     rebuild_cache=False,
+                    cache_dir=None,
                 )
 
     def test_opens_browser_when_requested(self) -> None:

@@ -13,19 +13,19 @@ from pathlib import Path
 
 import pytest
 
-from pyiwfm.io.comment_extractor import (
+from pyiwfm.io.ascii.comment_extractor import (
     CommentExtractor,
     LineType,
     extract_and_save_comments,
     extract_comments,
 )
-from pyiwfm.io.comment_metadata import (
+from pyiwfm.io.ascii.comment_metadata import (
     CommentMetadata,
     FileCommentMetadata,
     PreserveMode,
     SectionComments,
 )
-from pyiwfm.io.comment_writer import (
+from pyiwfm.io.ascii.comment_writer import (
     CommentInjector,
     CommentWriter,
 )
@@ -646,7 +646,7 @@ class TestJSONSerialization:
             sample_metadata.save(path)
 
             # Verify JSON content
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             assert data["version"] == "1.0"
             assert data["source_file"] == "Preprocessor.in"

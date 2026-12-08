@@ -1,0 +1,73 @@
+C*******************************************************************************
+C
+C                  INTEGRATED WATER FLOW MODEL (IWFM)
+C
+C*******************************************************************************
+C
+C                       AQUIFER POROSITY DATA FILE
+C                          Transport Component
+C               
+C
+C             Project:  IWFM Public Release
+C                       California Department of Water Resources
+C                       October, 2026
+C             Filename: Porosity.dat
+C
+C
+C*******************************************************************************
+C                          File Description
+C
+C   This data file contains the aquifer porosity data 
+C   for the simulating of groundwater solute transport.  
+C
+C*******************************************************************************
+C                  Aquifer Porosities for Solute Transport
+C
+C  AQPARAOPT; Option to specify aquifer porosities
+C              * Enter 1: Set aquifer parameters as a constant value for each layer
+C                      2: Set aquifer parameters at every groundwater node
+C  FPORSTY  ; Conversion factor for aquifer porosity
+C
+C-------------------------------------------------------------------------------
+C       VALUE                   DESCRIPTION
+C-------------------------------------------------------------------------------
+        1                       / AQPARAOPT
+        1.0                     / FPORSTY
+C*******************************************************************************
+C     OPTION 1 - SPECIFY POROSITY AS A CONSTANT AT EACH AQUIFER LAYER
+C*******************************************************************************
+C
+C    List the aquifer porosities for each layer; skip if option 2 is used
+C
+C   IDLYR   ; Aquifer layer number
+C   PORSTY  ; Aquifer porosity
+C   
+C-------------------------------------------------------------------------------
+C              Porosity     
+C IDLYR         PORSTY              
+C-------------------------------------------------------------------------------
+    1            0.3000         
+    2            0.3000                
+C*******************************************************************************
+C     OPTION 2 - SPECIFY POROSITY AT EACH GROUNDWATER NODE AND LAYER
+C*******************************************************************************
+C
+C    List the groundwater nodes, and aquifer porosity for
+C     each layer; skip if option 1 is used
+C
+C   IDNODE  ; Groundwater node number
+C   PORSTY  ; Aquifer porosity
+C
+C-------------------------------------------------------------------------------
+C                           Layer  1
+C                           Layer  2
+C                              .
+C                              .
+C                           Layer  NL
+C
+C                                     
+C                           Porosity       
+C    IDNODE                  PORSTY               
+C-------------------------------------------------------------------------------
+*
+*

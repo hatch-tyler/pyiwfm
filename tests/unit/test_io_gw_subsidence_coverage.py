@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from pyiwfm.io.gw_subsidence import (
+from pyiwfm.io.ascii.reader import is_comment_line as _is_comment_line
+from pyiwfm.io.ascii.reader import strip_inline_comment as _strip_comment
+from pyiwfm.io.groundwater.subsidence import (
     SubsidenceConfig,
     SubsidenceNodeParams,
     SubsidenceReader,
     read_gw_subsidence,
 )
-from pyiwfm.io.iwfm_reader import is_comment_line as _is_comment_line
-from pyiwfm.io.iwfm_reader import strip_inline_comment as _strip_comment
 
 # ---------------------------------------------------------------------------
 # Dataclass construction
@@ -156,7 +156,7 @@ def _write_subsidence_v40(
             else:
                 lines.append("  0.002  0.02  20.0  2.0  60.0\n")
 
-    path.write_text("".join(lines))
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 def _write_subsidence_v50(
@@ -173,8 +173,8 @@ def _write_subsidence_v50(
         "  / Final subs output file (empty)\n",
         "1.0  / Output factor\n",
         "FT   / Output unit\n",
-        "0    / NOUTS\n",
         "5.0  / Interbed DZ\n",
+        "0    / NOUTS\n",
         "0    / N parametric grids\n",
         # Conversion factors: 7 values for v5.0
         "1.0 1.0 1.0 1.0 1.0 1.0 1.0  / factors\n",
@@ -189,7 +189,7 @@ def _write_subsidence_v50(
             else:
                 lines.append("  0.002  0.02  20.0  2.0  60.0  0.006  3.0\n")
 
-    path.write_text("".join(lines))
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 def _write_ic_file(path: Path, n_nodes: int = 2, n_layers: int = 1) -> None:
@@ -204,7 +204,7 @@ def _write_ic_file(path: Path, n_nodes: int = 2, n_layers: int = 1) -> None:
         thick_vals = "  ".join(f"{5.0 + i}" for _ in range(n_layers))
         head_vals = "  ".join(f"{45.0 + i}" for _ in range(n_layers))
         lines.append(f"  {node_id}  {thick_vals}  {head_vals}\n")
-    path.write_text("".join(lines))
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

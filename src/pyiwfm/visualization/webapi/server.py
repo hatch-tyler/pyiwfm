@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from pyiwfm.visualization.webapi.config import ViewerSettings, model_state
+from pyiwfm.visualization.webapi.error_handlers import register_exception_handlers
 from pyiwfm.visualization.webapi.routes import (
     budgets_router,
     diagnostics_router,
@@ -30,6 +31,7 @@ from pyiwfm.visualization.webapi.routes import (
     slices_router,
     small_watersheds_router,
     streams_router,
+    transport_router,
     unsaturated_zone_router,
     zbudgets_router,
 )
@@ -81,6 +83,10 @@ def create_app(
         allow_headers=["*"],
     )
 
+    # Map pyiwfm-typed exceptions to structured JSON 4xx responses
+    # instead of letting them surface as default-handler 500s.
+    register_exception_handlers(app)
+
     app.include_router(model_router)
     app.include_router(mesh_router)
     app.include_router(properties_router)
@@ -97,6 +103,7 @@ def create_app(
     app.include_router(unsaturated_zone_router)
     app.include_router(zbudgets_router)
     app.include_router(diagnostics_router)
+    app.include_router(transport_router)
 
     static_dir = Path(__file__).parent / "static"
     if static_dir.exists():
@@ -127,6 +134,7 @@ def launch_viewer(
     crs: str = "+proj=utm +zone=10 +datum=NAD83 +units=us-ft +no_defs",
     no_cache: bool = False,
     rebuild_cache: bool = False,
+    cache_dir: Path | None = None,
     observation_paths: list[Path] | None = None,
 ) -> None:
     """
@@ -152,6 +160,10 @@ def launch_viewer(
         Disable SQLite cache layer
     rebuild_cache : bool
         Force rebuild of SQLite cache
+    cache_dir : Path, optional
+        Override the cache directory.  Takes precedence over the
+        ``PYIWFM_CACHE_DIR`` env var and the default
+        ``<results_dir>/pyiwfm_cache/`` location.
     observation_paths : list[Path], optional
         Observation files (.smp, .csv) or directories to load at startup
     """
@@ -175,6 +187,7 @@ def launch_viewer(
         crs=crs,
         no_cache=no_cache,
         rebuild_cache=rebuild_cache,
+        cache_dir=cache_dir,
     )
 
     # Load observations if provided

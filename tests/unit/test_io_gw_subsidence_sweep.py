@@ -1,4 +1,4 @@
-"""Sweep tests for pyiwfm.io.gw_subsidence uncovered paths.
+"""Sweep tests for pyiwfm.io.groundwater.subsidence uncovered paths.
 
 Targets: tecplot/final_subs file paths, non-numeric NOUTS/FACTXY,
 hydrograph specs (hydtyp=0/1, short rows, / name), multi-line factors,
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from pyiwfm.io.gw_subsidence import SubsidenceReader
+from pyiwfm.io.groundwater.subsidence import SubsidenceReader
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -19,7 +19,7 @@ from pyiwfm.io.gw_subsidence import SubsidenceReader
 
 
 def _write_file(path: Path, lines: list[str]) -> None:
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _make_base_header(
@@ -38,9 +38,9 @@ def _make_base_header(
     header.append(f"  {final_subs or ''}                      / FINSUBSFL")
     header.append("  1.0                                   / FACTSUBS")
     header.append("  FEET                                  / UNITSUBS")
-    header.append(f"  {nouts}                               / NOUTS")
     if interbed_dz is not None:
         header.append(f"  {interbed_dz}                         / INTERBED_DZ")
+    header.append(f"  {nouts}                               / NOUTS")
     return header
 
 

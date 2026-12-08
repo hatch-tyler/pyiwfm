@@ -13,11 +13,15 @@ from pathlib import Path
 import pytest
 
 from pyiwfm.core.exceptions import FileFormatError
+from pyiwfm.io.ascii.reader import (
+    is_comment_line as _is_comment_line,
+)
+from pyiwfm.io.ascii.reader import (
+    strip_inline_comment as _strip_comment,
+)
 from pyiwfm.io.groundwater import (
     GroundwaterReader,
     GWFileConfig,
-    _is_comment_line,
-    _strip_comment,
 )
 
 # =============================================================================
@@ -216,7 +220,7 @@ invalid                         / NWELLS
 
         reader = GroundwaterReader()
 
-        with pytest.raises(FileFormatError, match="Invalid NWELLS"):
+        with pytest.raises(FileFormatError, match="NWELLS"):
             reader.read_wells(wells_file)
 
     def test_read_wells_no_name(self, tmp_path: Path) -> None:

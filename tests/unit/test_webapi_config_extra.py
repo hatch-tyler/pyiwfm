@@ -304,7 +304,7 @@ class TestStreamReachBoundaries:
         mock_reader_cls.return_value.read.return_value = mock_data
 
         with patch(
-            "pyiwfm.io.preprocessor_binary.PreprocessorBinaryReader",
+            "pyiwfm.io.binary.PreprocessorBinaryReader",
             mock_reader_cls,
         ):
             result = state.get_stream_reach_boundaries()
@@ -322,7 +322,7 @@ class TestStreamReachBoundaries:
         mock_reader_cls.return_value.read.side_effect = RuntimeError("corrupt")
 
         with patch(
-            "pyiwfm.io.preprocessor_binary.PreprocessorBinaryReader",
+            "pyiwfm.io.binary.PreprocessorBinaryReader",
             mock_reader_cls,
         ):
             result = state.get_stream_reach_boundaries()
@@ -343,7 +343,7 @@ class TestStreamReachBoundaries:
         mock_reader_cls.return_value.read.return_value = mock_data
 
         with patch(
-            "pyiwfm.io.preprocessor_binary.PreprocessorBinaryReader",
+            "pyiwfm.io.binary.PreprocessorBinaryReader",
             mock_reader_cls,
         ):
             result = state.get_stream_reach_boundaries()
@@ -364,7 +364,7 @@ class TestStreamReachBoundaries:
         mock_reader_cls.return_value.read.return_value = mock_data
 
         with patch(
-            "pyiwfm.io.preprocessor_binary.PreprocessorBinaryReader",
+            "pyiwfm.io.binary.PreprocessorBinaryReader",
             mock_reader_cls,
         ):
             result = state.get_stream_reach_boundaries()
@@ -1027,7 +1027,9 @@ class TestAreaManager:
             result = state.get_area_manager()
 
         assert result is mock_mgr
-        mock_mgr.load_from_rootzone.assert_called_once_with(rz, tmp_path)
+        # AreaDataManager receives the consolidated cache subdir, not the
+        # bare results_dir, after the v2.0 cache-dir refactor.
+        mock_mgr.load_from_rootzone.assert_called_once_with(rz, tmp_path / "pyiwfm_cache")
 
     def test_creates_manager_default_cache_dir(self):
         """When _results_dir is None, uses Path('.')."""
@@ -1098,11 +1100,11 @@ class TestHeadLoaderBranches:
 
         with (
             patch(
-                "pyiwfm.io.head_loader.LazyHeadDataLoader",
+                "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
                 return_value=mock_loader,
             ),
             patch(
-                "pyiwfm.io.head_all_converter.convert_headall_to_hdf",
+                "pyiwfm.io.timeseries.lazy.TimeSeriesCache.from_iwfm_headall_text",
                 mock_convert,
             ),
         ):
@@ -1133,7 +1135,7 @@ class TestHeadLoaderBranches:
         mock_loader.n_frames = 5
 
         with patch(
-            "pyiwfm.io.head_loader.LazyHeadDataLoader",
+            "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
             return_value=mock_loader,
         ):
             result = state.get_head_loader()
@@ -1162,11 +1164,11 @@ class TestHeadLoaderBranches:
 
         with (
             patch(
-                "pyiwfm.io.head_loader.LazyHeadDataLoader",
+                "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
                 return_value=mock_loader,
             ),
             patch(
-                "pyiwfm.io.head_all_converter.convert_headall_to_hdf",
+                "pyiwfm.io.timeseries.lazy.TimeSeriesCache.from_iwfm_headall_text",
                 mock_convert,
             ),
         ):
@@ -1186,7 +1188,7 @@ class TestHeadLoaderBranches:
         mock_loader.n_frames = 2
 
         with patch(
-            "pyiwfm.io.head_loader.LazyHeadDataLoader",
+            "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
             return_value=mock_loader,
         ):
             result = state.get_head_loader()
@@ -1207,11 +1209,11 @@ class TestHeadLoaderBranches:
 
         with (
             patch(
-                "pyiwfm.io.head_loader.LazyHeadDataLoader",
+                "pyiwfm.io.timeseries.lazy.LazyNodalLoader",
                 return_value=mock_loader,
             ),
             patch(
-                "pyiwfm.io.head_all_converter.convert_headall_to_hdf",
+                "pyiwfm.io.timeseries.lazy.TimeSeriesCache.from_iwfm_headall_text",
                 mock_convert,
             ),
         ):

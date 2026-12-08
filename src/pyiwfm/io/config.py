@@ -544,6 +544,7 @@ class ModelWriteConfig:
         "preprocessor_bin": "Simulation/PreProcessor.bin",
         "precipitation": "Simulation/Precip.dat",
         "et": "Simulation/ET.dat",
+        "kc": "Simulation/CropHabitatCoef.dat",
         "irig_frac": "Simulation/IrigFrac.dat",
         "supply_adjust": "Simulation/SupplyAdjust.dat",
         "dss_ts_file": "Simulation/climate_data.dss",
@@ -578,6 +579,8 @@ class ModelWriteConfig:
         "rootzone_reuse": "Simulation/RootZone/ReuseFrac.dat",
         "rootzone_irig_period": "Simulation/RootZone/IrigPeriod.dat",
         "rootzone_surface_flow_dest": "Simulation/RootZone/SurfaceFlowDest.dat",
+        "rootzone_ag_demand": "Simulation/RootZone/AgWaterDemand.dat",
+        "rootzone_generic_moisture": "Simulation/RootZone/GenericMoisture.dat",
         "rootzone_nonponded": "Simulation/RootZone/NonPondedCrops.dat",
         "rootzone_ponded": "Simulation/RootZone/PondedCrops.dat",
         "rootzone_urban": "Simulation/RootZone/Urban.dat",
@@ -596,6 +599,7 @@ class ModelWriteConfig:
         "results_rz_budget": "Results/RootZone.hdf",
         "results_lwu_zbudget": "Results/LWU_ZBud.hdf",
         "results_rz_zbudget": "Results/RootZone_ZBud.hdf",
+        "results_rz_area_scale": "Results/LUAreaScale.out",
         "results_uz_budget": "Results/UZBud.hdf",
         "results_uz_zbudget": "Results/UZZBud.hdf",
         "results_final_uz": "Results/FinalUZ.out",
@@ -637,13 +641,14 @@ class ModelWriteConfig:
             to_key: File key of the referenced file.
 
         Returns:
-            Relative path string with OS-native separators.
+            Relative path string with ``\\`` separators (on every OS:
+            IWFM ends a value at ``/``).
         """
+        from pyiwfm.io.ascii.writer import to_iwfm_path
+
         from_dir = self.get_path(from_key).parent
         to_path = self.get_path(to_key)
-        rel = os.path.relpath(to_path, from_dir)
-        # IWFM Fortran reader uses OS-native separators
-        return str(Path(rel))
+        return to_iwfm_path(os.path.relpath(to_path, from_dir))
 
     def set_file(self, file_key: str, relative_path: str) -> None:
         """Set a custom path for a file key (relative to output_dir).

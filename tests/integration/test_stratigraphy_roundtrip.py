@@ -20,7 +20,7 @@ import pytest
 
 from pyiwfm.core.model import IWFMModel
 from pyiwfm.core.stratigraphy import Stratigraphy
-from pyiwfm.io.ascii import read_stratigraphy, write_stratigraphy
+from pyiwfm.io.preprocessor.mesh import read_stratigraphy, write_stratigraphy
 
 
 def _find_stratigraphy_file(model_dir: Path) -> Path | None:
@@ -73,9 +73,9 @@ class TestSampleModelStratigraphy:
     """Aquitard helpers and roundtrip against the IWFM Sample Model."""
 
     @pytest.fixture(autouse=True)
-    def _setup(self, sample_model_path: Path) -> None:
+    def _setup(self, sample_model_path: Path, sample_simulation_main: Path) -> None:
         self.model = IWFMModel.from_simulation_with_preprocessor(
-            simulation_file=sample_model_path / "Simulation" / "Simulation_MAIN.IN",
+            simulation_file=sample_simulation_main,
             preprocessor_file=sample_model_path / "Preprocessor" / "PreProcessor_MAIN.IN",
         )
         self.model_dir = sample_model_path

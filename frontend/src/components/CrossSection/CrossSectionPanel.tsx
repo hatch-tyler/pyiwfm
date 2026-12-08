@@ -33,9 +33,10 @@ export default function CrossSectionPanel() {
     <Paper
       sx={{
         position: 'absolute',
-        bottom: 16,
-        right: 16,
-        width: 300,
+        // On narrow screens, clear the floating "3D Controls" button
+        bottom: { xs: 80, md: 16 },
+        right: { xs: 8, md: 16 },
+        width: { xs: 'calc(100% - 16px)', sm: 300 },
         overflow: 'hidden',
       }}
       elevation={3}

@@ -14,22 +14,22 @@ from pathlib import Path
 import pytest
 
 from pyiwfm.core.exceptions import FileFormatError
-from pyiwfm.io.rootzone_native import (
+from pyiwfm.io.rootzone.native import (
     NativeRiparianConfig,
     NativeRiparianReader,
     read_native_riparian,
 )
-from pyiwfm.io.rootzone_nonponded import (
+from pyiwfm.io.rootzone.nonponded import (
     NonPondedCropConfig,
     NonPondedCropReader,
     read_nonponded_crop,
 )
-from pyiwfm.io.rootzone_ponded import (
+from pyiwfm.io.rootzone.ponded import (
     PondedCropConfig,
     PondedCropReader,
     read_ponded_crop,
 )
-from pyiwfm.io.rootzone_urban import (
+from pyiwfm.io.rootzone.urban import (
     UrbanLandUseConfig,
     UrbanLandUseReader,
     read_urban_landuse,
@@ -254,7 +254,7 @@ class TestNonPondedCropReader:
         f.write_text("C bad file\nabc\n")
 
         reader = NonPondedCropReader()
-        with pytest.raises(FileFormatError, match="Invalid NCrops"):
+        with pytest.raises(FileFormatError, match="NCrops"):
             reader.read(f)
 
     def test_convenience_function(self, tmp_path: Path) -> None:
@@ -414,7 +414,7 @@ class TestUrbanLandUseReader:
         f.write_text("C bad\nArea.dat\nabc\n")
 
         reader = UrbanLandUseReader()
-        with pytest.raises(FileFormatError, match="Invalid root depth factor"):
+        with pytest.raises(FileFormatError, match="root"):
             reader.read(f)
 
     def test_convenience_function(self, tmp_path: Path) -> None:
@@ -499,7 +499,7 @@ class TestNativeRiparianReader:
         f.write_text("C bad\nArea.dat\n1.0\nabc\n")
 
         reader = NativeRiparianReader()
-        with pytest.raises(FileFormatError, match="Invalid native root depth"):
+        with pytest.raises(FileFormatError, match="native"):
             reader.read(f)
 
     def test_invalid_riparian_root_depth_raises(self, tmp_path: Path) -> None:
@@ -508,7 +508,7 @@ class TestNativeRiparianReader:
         f.write_text("C bad\nArea.dat\n1.0\n5.0\nabc\n")
 
         reader = NativeRiparianReader()
-        with pytest.raises(FileFormatError, match="Invalid riparian root depth"):
+        with pytest.raises(FileFormatError, match="riparian"):
             reader.read(f)
 
     def test_convenience_function(self, tmp_path: Path) -> None:
@@ -623,7 +623,7 @@ class TestLineBufferEdgeCases:
 
     def test_empty_line_is_comment(self) -> None:
         """Empty string and blank lines are treated as comments."""
-        from pyiwfm.io.rootzone_nonponded import _is_comment_line
+        from pyiwfm.io.ascii.reader import is_comment_line as _is_comment_line
 
         assert _is_comment_line("") is True
         assert _is_comment_line("   ") is True
@@ -631,13 +631,13 @@ class TestLineBufferEdgeCases:
 
     def test_hash_not_comment_line(self) -> None:
         """Lines starting with # (after whitespace) are not comments."""
-        from pyiwfm.io.rootzone_nonponded import _is_comment_line
+        from pyiwfm.io.ascii.reader import is_comment_line as _is_comment_line
 
         assert _is_comment_line("  # version") is False
 
     def test_buffer_pushback_at_zero(self) -> None:
         """Pushback at position 0 does not go negative."""
-        from pyiwfm.io.rootzone_nonponded import _LineBuffer
+        from pyiwfm.io.ascii.reader import LineBuffer as _LineBuffer
 
         buf = _LineBuffer(["data\n"])
         buf.pushback()  # pos is still 0
@@ -645,7 +645,7 @@ class TestLineBufferEdgeCases:
 
     def test_next_data_eof_raises(self) -> None:
         """next_data raises on empty buffer."""
-        from pyiwfm.io.rootzone_nonponded import _LineBuffer
+        from pyiwfm.io.ascii.reader import LineBuffer as _LineBuffer
 
         buf = _LineBuffer([])
         with pytest.raises(FileFormatError, match="Unexpected end"):
@@ -653,7 +653,7 @@ class TestLineBufferEdgeCases:
 
     def test_next_data_skips_blank_value(self) -> None:
         """next_data skips lines with only a comment delimiter."""
-        from pyiwfm.io.rootzone_nonponded import _LineBuffer
+        from pyiwfm.io.ascii.reader import LineBuffer as _LineBuffer
 
         buf = _LineBuffer(["C comment\n", "   \n", "42\n"])
         val = buf.next_data()
@@ -661,7 +661,7 @@ class TestLineBufferEdgeCases:
 
     def test_next_data_or_empty_at_eof(self) -> None:
         """next_data_or_empty returns empty string at EOF."""
-        from pyiwfm.io.rootzone_nonponded import _LineBuffer
+        from pyiwfm.io.ascii.reader import LineBuffer as _LineBuffer
 
         buf = _LineBuffer([])
         assert buf.next_data_or_empty() == ""

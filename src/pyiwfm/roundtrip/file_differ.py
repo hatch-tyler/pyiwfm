@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pyiwfm.io.iwfm_reader import (
+from pyiwfm.io.ascii.reader import (
     is_comment_line,
     strip_inline_comment,
 )
@@ -104,7 +104,7 @@ def _extract_data_lines(filepath: Path) -> list[str]:
         List of normalized data lines.
     """
     lines: list[str] = []
-    text = filepath.read_text(errors="replace")
+    text = filepath.read_text(encoding="utf-8", errors="replace")
 
     for raw_line in text.splitlines():
         if is_comment_line(raw_line):

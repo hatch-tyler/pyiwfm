@@ -6,7 +6,6 @@
 
 import { useState, useEffect } from 'react';
 import Box from '@mui/material/Box';
-import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
@@ -24,6 +23,7 @@ import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import DownloadIcon from '@mui/icons-material/Download';
 import SettingsIcon from '@mui/icons-material/Settings';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import { SidePanel } from '../common/SidePanel';
 import { useViewerStore } from '../../stores/viewerStore';
 import { fetchBudgetLocations, getExportBudgetCsvUrl } from '../../api/client';
 import type { BudgetLocation, BudgetUnitsMetadata } from '../../api/client';
@@ -76,11 +76,12 @@ export function BudgetControls({
 
   return (
     <>
-      <Paper elevation={2} sx={{ width: 260, p: 2, overflowY: 'auto', flexShrink: 0 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-          <Typography variant="subtitle2">
-            Budget Controls
-          </Typography>
+      <SidePanel
+        title="Budget Controls"
+        side="left"
+        width={260}
+        storageKey="budget-controls"
+        actions={
           <IconButton
             size="small"
             onClick={() => setShowBudgetGlossary(true)}
@@ -88,7 +89,8 @@ export function BudgetControls({
           >
             <InfoOutlinedIcon fontSize="small" />
           </IconButton>
-        </Box>
+        }
+      >
 
         {/* Budget type selector */}
         <FormControl fullWidth size="small" sx={{ mb: 2 }}>
@@ -197,7 +199,7 @@ export function BudgetControls({
             Export CSV
           </Button>
         )}
-      </Paper>
+      </SidePanel>
 
       {/* Glossary drawer */}
       <BudgetGlossary

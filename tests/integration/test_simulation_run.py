@@ -32,37 +32,30 @@ class TestSimulationRun:
     def test_simulation_runs_on_sample_model(
         self,
         sample_model_path: Path,
-        simulation_exe: Path,
+        sample_simulation_main: Path,
+        iwfm_executables,  # noqa: ANN001
         tmp_path: Path,
     ) -> None:
-        """Test running Simulation on a copy of the sample model.
+        """Full-length (30-year) PreProcessor + Simulation run of the sample.
 
-        Copies sample model to tmp_path to avoid modifying originals.
+        Copies the sample to tmp_path, runs both programs through
+        ``IWFMRunner`` (which also checks the messages file for fatal
+        errors) and checks every budget against IWFM's own discrepancy.
         """
-        # Copy sample model
+        from tests.integration.iwfm_run_helpers import check_budgets_close, runner_for
+
         model_copy = tmp_path / "samplemodel"
-        shutil.copytree(sample_model_path, model_copy)
-
-        # Find simulation input file
-        sim_dir = model_copy / "Simulation"
-        if not sim_dir.exists():
-            pytest.skip("Simulation directory not found in sample model")
-
-        # Look for simulation input file
-        sim_inputs = list(sim_dir.glob("*.in")) + list(sim_dir.glob("*.dat"))
-        if not sim_inputs:
-            pytest.skip("No Simulation input files found")
-
-        # Run simulation
-        result = subprocess.run(
-            [str(simulation_exe)],
-            capture_output=True,
-            text=True,
-            timeout=600,
-            cwd=str(sim_dir),
-            input=str(sim_inputs[0].name) + "\n",
+        shutil.copytree(
+            sample_model_path, model_copy, ignore=shutil.ignore_patterns("Results", "Bin")
         )
+        (model_copy / "Results").mkdir(exist_ok=True)
 
-        # Check output exists
-        log_file = sim_dir / "SimulationMessages.out"
-        assert log_file.exists() or result.returncode == 0
+        runner = runner_for(iwfm_executables)
+        pp = runner.run_preprocessor(model_copy / "Preprocessor" / "PreProcessor_MAIN.IN")
+        assert pp.success, pp.errors[:5]
+        sim = runner.run_simulation(
+            model_copy / "Simulation" / sample_simulation_main.name, timeout=1200
+        )
+        assert sim.success, sim.errors[:5]
+
+        check_budgets_close(model_copy / "Results")

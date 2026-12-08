@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from pyiwfm.core.model import IWFMModel
-    from pyiwfm.io.comment_metadata import CommentMetadata
+    from pyiwfm.io.ascii.comment_metadata import CommentMetadata
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +47,15 @@ TS_KEY_MAPPING: dict[str, str] = {
     "lake_max_elev_ts": "lake_max_elev",
     "precipitation_ts": "precipitation",
     "et_ts": "et",
+    "kc_ts": "kc",
     "irig_frac_ts": "irig_frac",
     "rootzone_return_flow_ts": "rootzone_return_flow",
     "rootzone_reuse_ts": "rootzone_reuse",
     "rootzone_irig_period_ts": "rootzone_irig_period",
-    "rootzone_ag_demand_ts": "rootzone_surface_flow_dest",
+    "rootzone_ag_demand_ts": "rootzone_ag_demand",
+    "rootzone_generic_moisture_ts": "rootzone_generic_moisture",
+    # integer (type, ID) pairs: copied as is, never converted to DSS
+    "rootzone_surface_flow_dest": "rootzone_surface_flow_dest",
 }
 
 # DSS C-part parameter codes for each TS type
@@ -130,6 +134,8 @@ class TimeSeriesCopier:
             source_path = self.model.source_files.get(source_key)
             if source_path is None:
                 continue
+            if source_key == "stream_inflow_ts" and self._stream_inflows_from_data():
+                continue  # written by the stream writer from streams.inflows
 
             source_path = Path(source_path)
             if not source_path.exists():
@@ -152,6 +158,10 @@ class TimeSeriesCopier:
 
         return files, warnings
 
+    def _stream_inflows_from_data(self) -> bool:
+        streams = getattr(self.model, "streams", None)
+        return bool(streams is not None and getattr(streams, "inflows", None))
+
     def _copy_or_convert(
         self,
         source: Path,
@@ -162,13 +172,50 @@ class TimeSeriesCopier:
         source_is_dss = source.suffix.lower() == ".dss"
         target_is_dss = self.config.ts_format == OutputFormat.DSS
 
-        if not source_is_dss and target_is_dss:
+        if not source_is_dss and target_is_dss and key in TS_DSS_PARAMS:
             # Text -> DSS: read text, write DSS data, write stub .dat file
             self._convert_text_to_dss(source, dest, key)
         else:
             # Text -> Text, DSS -> DSS, or DSS -> Text: copy as-is
             shutil.copy2(source, dest)
             logger.debug("Copied TS file: %s -> %s", source, dest)
+            if not source_is_dss:
+                self._copy_referenced_dss(source)
+
+    def _copy_referenced_dss(self, source: Path) -> None:
+        """Copy the DSS file a text time-series file reads from (its DSSFL entry).
+
+        IWFM resolves DSSFL against the Simulation main file's directory, so
+        the DSS file is copied to the same relative place under the new
+        model's Simulation directory.
+        """
+        from pyiwfm.io.ascii.reader import is_comment_line, strip_inline_comment
+
+        src_main = self.model.source_files.get("simulation_main")
+        if not src_main:
+            return
+        src_wd = Path(src_main).parent
+        dst_wd = self.config.get_path("simulation_main").parent
+        try:
+            with open(source, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if is_comment_line(line):
+                        continue
+                    value, _ = strip_inline_comment(line)
+                    name = value.strip()
+                    if not name.lower().endswith(".dss"):
+                        continue
+                    rel = Path(name.replace("\\", "/"))
+                    if rel.is_absolute():
+                        return  # still valid from the new model
+                    src_dss, dst_dss = src_wd / rel, dst_wd / rel
+                    if src_dss.exists() and not dst_dss.exists():
+                        dst_dss.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_dss, dst_dss)
+                        logger.debug("Copied DSS file: %s -> %s", src_dss, dst_dss)
+                    return
+        except OSError as exc:
+            logger.warning("Could not check %s for a DSS file: %s", source, exc)
 
     def _convert_text_to_dss(
         self,
@@ -184,8 +231,8 @@ class TimeSeriesCopier:
 
         Falls back to a plain copy if the DSS library is not available.
         """
-        from pyiwfm.io.timeseries_ascii import TimeSeriesReader
-        from pyiwfm.io.timeseries_writer import (
+        from pyiwfm.io.timeseries.ascii import TimeSeriesReader
+        from pyiwfm.io.timeseries.writer import (
             DSSPathItem,
             IWFMTimeSeriesDataWriter,
             TimeSeriesDataConfig,
@@ -281,7 +328,7 @@ class TimeSeriesCopier:
 
         # Step 5: Compute relative DSS file path from stub's directory
         dss_rel = os.path.relpath(dss_path, dest.parent)
-        dss_rel = str(Path(dss_rel))  # OS-native separators
+        dss_rel = dss_rel.replace("/", "\\")  # IWFM ends a value at '/'
 
         # Step 6: Create TimeSeriesDataConfig for stub file.
         # Use factor=1.0 because the data written to DSS already has
@@ -375,6 +422,10 @@ class CompleteModelWriter:
 
         # Ensure base output directory exists
         self.config.output_dir.mkdir(parents=True, exist_ok=True)
+        # IWFM does not create folders for its output files (Results/...)
+        for key in self.config.DEFAULT_PATHS.keys() | self.config.file_paths.keys():
+            if key.startswith("results_"):
+                self.config.get_path(key).parent.mkdir(parents=True, exist_ok=True)
 
         # Phase 1: Write preprocessor files
         try:
@@ -402,7 +453,7 @@ class CompleteModelWriter:
 
         # Phase 4: Write simulation main file (references all above)
         try:
-            sim_path = self._write_simulation_main()
+            sim_path = self._write_simulation_main(result)
             result.files["simulation_main"] = sim_path
         except Exception as e:
             result.errors["simulation_main"] = str(e)
@@ -417,7 +468,7 @@ class CompleteModelWriter:
             Mapping of file type to output path.
         """
         from pyiwfm.io.config import PreProcessorFileConfig
-        from pyiwfm.io.preprocessor_writer import PreProcessorWriter
+        from pyiwfm.io.preprocessor.writer import PreProcessorWriter
 
         pp_main_path = self.config.get_path("preprocessor_main")
         pp_dir = pp_main_path.parent
@@ -433,6 +484,12 @@ class CompleteModelWriter:
             binary_output_file=self.config.get_relative_path(
                 "preprocessor_main", "preprocessor_bin"
             ),
+            # The preprocessor's stream file layout must match the stream
+            # main file's version (v5.0 has no rating tables)
+            stream_version=self.config.stream_version,
+            # IWFM stops unless the preprocessor's lake file has the version
+            # of the simulation's lake main file
+            lake_version=self.config.lake_version,
         )
 
         # Handle nodes/elements/stratigraphy in different dirs than PP main
@@ -455,7 +512,7 @@ class CompleteModelWriter:
             return
 
         try:
-            from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+            from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
             gw_main_path = self.config.get_path("gw_main")
             gw_dir = gw_main_path.parent
@@ -495,6 +552,7 @@ class CompleteModelWriter:
                 pump_output_file=self.config.get_relative_path(
                     "simulation_main", "results_pump_output"
                 ),
+                **self._pump_dist_settings(result),
             )
 
             writer = GWComponentWriter(self.model, gw_config)
@@ -511,7 +569,7 @@ class CompleteModelWriter:
             return
 
         try:
-            from pyiwfm.io.stream_writer import (
+            from pyiwfm.io.streams.writer import (
                 StreamComponentWriter,
                 StreamWriterConfig,
             )
@@ -564,7 +622,7 @@ class CompleteModelWriter:
             return
 
         try:
-            from pyiwfm.io.lake_writer import LakeComponentWriter, LakeWriterConfig
+            from pyiwfm.io.lakes.writer import LakeComponentWriter, LakeWriterConfig
 
             lake_main_path = self.config.get_path("lake_main")
             lake_dir = lake_main_path.parent
@@ -604,7 +662,7 @@ class CompleteModelWriter:
             return
 
         try:
-            from pyiwfm.io.rootzone_writer import (
+            from pyiwfm.io.rootzone.writer import (
                 RootZoneComponentWriter,
                 RootZoneWriterConfig,
             )
@@ -649,11 +707,40 @@ class CompleteModelWriter:
                 cprise_factor=rz_cprise_factor,
                 k_time_unit=rz_k_time_unit,
             )
+            # Auxiliary files of a model read from IWFM files: the copies the
+            # time-series step makes (and the area scaling output it had)
+            src = self.model.source_files
+            if src.get("rootzone_generic_moisture_ts"):
+                rz_config.generic_moisture_file = self.config.get_relative_path(
+                    "simulation_main", "rootzone_generic_moisture"
+                )
+            if src.get("rootzone_ag_demand_ts"):
+                rz_config.ag_water_demand_file = self.config.get_relative_path(
+                    "simulation_main", "rootzone_ag_demand"
+                )
+            if self.model.metadata.get("rootzone_area_scale_output"):
+                rz_config.area_scale_file = self.config.get_relative_path(
+                    "simulation_main", "results_rz_area_scale"
+                )
+            if self.model.metadata.get("rootzone_convergence") is not None:
+                rz_config.convergence = float(self.model.metadata["rootzone_convergence"])
+            if self.model.metadata.get("rootzone_max_iterations") is not None:
+                rz_config.max_iterations = int(self.model.metadata["rootzone_max_iterations"])
 
             writer = RootZoneComponentWriter(self.model, rz_config)
             rz_files = writer.write_all()
             for k, v in rz_files.items():
                 result.files[f"rootzone_{k}"] = v
+
+            # Precipitation and ET of a model built in Python
+            from pyiwfm.components.rootzone import ClimateSeries
+            from pyiwfm.io.rootzone.writer import write_climate_file
+
+            rz = self.model.rootzone
+            for attr, key in (("precipitation", "precipitation"), ("evapotranspiration", "et")):
+                series = getattr(rz, attr, None)
+                if isinstance(series, ClimateSeries):
+                    result.files[key] = write_climate_file(series, self.config.get_path(key), key)
         except Exception as e:
             result.errors["rootzone"] = str(e)
             logger.error(f"Root zone write failed: {e}")
@@ -679,7 +766,7 @@ class CompleteModelWriter:
         """Write or copy small watershed component files."""
         if self.model.small_watersheds is not None:
             try:
-                from pyiwfm.io.small_watershed_writer import (
+                from pyiwfm.io.small_watershed.writer import (
                     SmallWatershedComponentWriter,
                     SmallWatershedWriterConfig,
                 )
@@ -725,7 +812,7 @@ class CompleteModelWriter:
         """Write or copy unsaturated zone component files."""
         if self.model.unsaturated_zone is not None:
             try:
-                from pyiwfm.io.unsaturated_zone_writer import (
+                from pyiwfm.io.unsaturated_zone.writer import (
                     UnsatZoneComponentWriter,
                     UnsatZoneWriterConfig,
                 )
@@ -824,9 +911,107 @@ class CompleteModelWriter:
         except Exception as e:
             result.warnings.append(f"Failed to copy supply adjustment: {e}")
 
-    def _write_simulation_main(self) -> Path:
+    def _pump_dist_settings(self, result: ModelWriteResult) -> dict[str, Any]:
+        """PUMPDIST / PUMPDISTFL (IWFM fork) for the pumping main file.
+
+        The heads file keeps its location relative to the source model's
+        Simulation directory; with PUMPDIST = 2 it is an input and is copied.
+        """
+        option = self.model.metadata.get("pump_dist_option")
+        if option is None:
+            return {}
+        import shutil
+
+        from pyiwfm.io.transport._fortran import windows_relpath
+
+        src = self.model.source_files.get("pump_dist_heads")
+        name = ""
+        if src is not None:
+            source_main = self.model.source_files.get("simulation_main")
+            src_wd = Path(source_main).parent if source_main else Path(src).parent
+            name = windows_relpath(Path(src), src_wd)
+            if int(option) == 2:
+                dst = self.config.get_path("simulation_main").parent / name.replace("\\", "/")
+                try:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
+                    result.files["pump_dist_heads"] = dst
+                except OSError as exc:
+                    result.warnings.append(f"Could not copy PUMPDISTFL {src}: {exc}")
+        return {"pump_dist_option": int(option), "pump_dist_file": name}
+
+    def _write_transport(self, result: ModelWriteResult | None = None) -> str:
+        """Write the transport component next to the Simulation main file.
+
+        Returns the slot-13 entry (relative to the Simulation main file).
+        Saved-flow and output file names keep their location relative to
+        the source model's Simulation directory (e.g. ``..\\Results\\...``).
+        """
+        from pyiwfm.io.transport._fortran import windows_relpath
+        from pyiwfm.io.transport.writer import write_transport
+
+        assert self.model.transport is not None
+        sim_main = self.config.get_path("simulation_main")
+        working_dir = sim_main.parent
+        source_main = self.model.source_files.get("simulation_main")
+        source_wd = Path(source_main).parent if source_main else None
+        files = write_transport(
+            self.model.transport,
+            working_dir / "Transport",
+            working_dir,
+            source_working_dir=source_wd,
+        )
+        if result is not None:
+            for role, path in files.items():
+                result.files[f"transport_{role}"] = path
+            result.warnings.extend(self._transport_layer_warnings())
+        return windows_relpath(files["main"], working_dir)
+
+    def _transport_layer_warnings(self) -> list[str]:
+        """IWFM's parcel layer search (``Get_LP_Layer``) never returns the
+        bottom layer: in a one-layer model every released parcel is "outside
+        the transport domain" (the error is dropped and each step keeps one
+        parcel), and parcels in the bottom layer of a deeper model are counted
+        in the layer above."""
+        import numpy as np
+
+        transport = self.model.transport
+        strat = self.model.stratigraphy
+        if transport is None or transport.solute is None or strat is None:
+            return []
+        if strat.n_layers == 1:
+            return [
+                "Solute transport in a one-layer model: IWFM 2026.0.1848 assigns every "
+                "parcel to layer 0 and keeps one parcel per time step. Add a layer below."
+            ]
+        lag = transport.solute.lagrangian
+        if lag is None or not lag.sources:
+            return []
+        bottom_top = float(np.max(strat.top_elev[:, -1]))
+        low = [s for s in lag.sources if s.z < bottom_top]
+        if not low:
+            return []
+        return [
+            f"{len(low)} solute source(s) lie in the bottom layer, where IWFM 2026.0.1848 "
+            "counts parcels in the layer above."
+        ]
+
+    def _component_expected(self, key: str) -> bool:
+        """Whether the model has data that should have produced file *key*."""
+        if key == "stream_main":
+            return self.model.streams is not None
+        if key == "rootzone_main":
+            return self.model.rootzone is not None
+        source_key = {
+            "irig_frac": "irig_frac_ts",
+            "precipitation": "precipitation_ts",
+            "et": "et_ts",
+        }[key]
+        return bool(self.model.source_files.get(source_key))
+
+    def _write_simulation_main(self, result: ModelWriteResult | None = None) -> Path:
         """Write the Simulation_MAIN.IN file referencing all components."""
-        from pyiwfm.io.simulation_writer import (
+        from pyiwfm.io.simulation.writer import (
             SimulationMainConfig,
             SimulationMainWriter,
         )
@@ -862,9 +1047,14 @@ class CompleteModelWriter:
             sim_config.supply_adjust = ""
 
         # Small watershed and unsaturated zone (pass-through, not regenerated)
-        if self.model.source_files.get("swshed_main"):
+        if self.model.source_files.get("swshed_main") or (
+            self.model.small_watersheds is not None and self.config.get_path("swshed_main").exists()
+        ):
             sim_config.swshed_main = self.config.get_relative_path("simulation_main", "swshed_main")
-        if self.model.source_files.get("unsatzone_main"):
+        if self.model.source_files.get("unsatzone_main") or (
+            self.model.unsaturated_zone is not None
+            and self.config.get_path("unsatzone_main").exists()
+        ):
             sim_config.unsatzone_main = self.config.get_relative_path(
                 "simulation_main", "unsatzone_main"
             )
@@ -900,6 +1090,42 @@ class CompleteModelWriter:
             sim_config.kdeb = meta["debug_flag"]
         if meta.get("cache_size") is not None:
             sim_config.cache_size = meta["cache_size"]
+        if meta.get("restart_flag") is not None:
+            sim_config.restart = meta["restart_flag"]
+        if meta.get("restart_output_flag") is not None:
+            sim_config.istrt = meta["restart_output_flag"]
+
+        # Slot 12: crop/habitat coefficient file (copied with the time series)
+        if self.model.source_files.get("kc_ts"):
+            sim_config.kc_file = self.config.get_relative_path("simulation_main", "kc")
+
+        # Slot 13: transport component (IWFM 2026.0.1848+)
+        from pyiwfm.io.transport.config import TransportConfig
+
+        if isinstance(getattr(self.model, "transport", None), TransportConfig):
+            sim_config.transport_file = self._write_transport(result)
+        elif self.model.source_files.get("transport_main") and result is not None:
+            result.warnings.append(
+                "Transport component (Simulation main slot 13) could not be read; "
+                f"the reference to {self.model.source_files['transport_main']} was omitted"
+            )
+
+        # Optional slots whose files were not written (no stream or root
+        # zone component, no precipitation/ET data): IWFM stops on a
+        # reference to a missing file, so leave the slot blank instead.
+        for attr, key, label in (
+            ("stream_main", "stream_main", "stream component"),
+            ("rootzone_main", "rootzone_main", "root zone component"),
+            ("irig_frac", "irig_frac", "irrigation fractions"),
+            ("precip_file", "precipitation", "precipitation"),
+            ("et_file", "et", "evapotranspiration"),
+        ):
+            if getattr(sim_config, attr) and not self.config.get_path(key).exists():
+                setattr(sim_config, attr, "")
+                if result is not None and self._component_expected(key):
+                    result.warnings.append(
+                        f"Simulation main: no {label} file was written; slot left blank"
+                    )
 
         # Title lines
         title_lines = meta.get("title_lines", [])
@@ -925,7 +1151,7 @@ def _iso_to_iwfm_date(iso_str: str) -> str:
 
     try:
         dt = datetime.fromisoformat(iso_str)
-        from pyiwfm.io.timeseries_ascii import format_iwfm_timestamp
+        from pyiwfm.io.timeseries.ascii import format_iwfm_timestamp
 
         return format_iwfm_timestamp(dt)
     except (ValueError, TypeError):

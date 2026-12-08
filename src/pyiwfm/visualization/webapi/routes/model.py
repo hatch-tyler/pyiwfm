@@ -501,6 +501,15 @@ def get_model_summary() -> ModelSummary:
     )
 
 
+@router.get("/iwfm-features")
+def get_iwfm_features() -> dict[str, Any]:
+    """IWFM 2026.0.1848 / fork features the loaded model uses, plus warnings."""
+    model_state.require_loaded()
+    from pyiwfm.visualization.webapi._iwfm_features import detect_iwfm_features
+
+    return detect_iwfm_features(model_state.model)
+
+
 @router.get("/cache-status")
 def get_cache_status() -> dict[str, Any]:
     """Get SQLite cache status and diagnostics."""

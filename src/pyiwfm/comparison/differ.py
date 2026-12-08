@@ -297,8 +297,7 @@ class StratigraphyDiff:
         if strat1.n_layers == strat2.n_layers:
             top_diff = np.abs(strat1.top_elev - strat2.top_elev)
             modified_top = np.argwhere(top_diff > tolerance)
-            for idx in modified_top:
-                node_idx, layer_idx = idx
+            for node_idx, layer_idx in modified_top.tolist():
                 diff.items.append(
                     DiffItem(
                         path=f"stratigraphy.top_elev[{node_idx},{layer_idx}]",
@@ -311,8 +310,7 @@ class StratigraphyDiff:
             # Compare bottom elevations
             bot_diff = np.abs(strat1.bottom_elev - strat2.bottom_elev)
             modified_bot = np.argwhere(bot_diff > tolerance)
-            for idx in modified_bot:
-                node_idx, layer_idx = idx
+            for node_idx, layer_idx in modified_bot.tolist():
                 diff.items.append(
                     DiffItem(
                         path=f"stratigraphy.bottom_elev[{node_idx},{layer_idx}]",
@@ -325,8 +323,7 @@ class StratigraphyDiff:
             # Compare active node flags
             active_diff = strat1.active_node != strat2.active_node
             modified_active = np.argwhere(active_diff)
-            for idx in modified_active:
-                node_idx, layer_idx = idx
+            for node_idx, layer_idx in modified_active.tolist():
                 diff.items.append(
                     DiffItem(
                         path=f"stratigraphy.active_node[{node_idx},{layer_idx}]",

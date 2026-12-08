@@ -4,7 +4,7 @@
 
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { DiversionTimeseries } from '../../api/client';
 
 interface DiversionTimeseriesChartProps {

@@ -100,6 +100,45 @@ export function interpolateColor(
   ];
 }
 
+/** Yellow-orange-red sequential palette for transport concentrations */
+export const CONCENTRATION_COLORS: [number, number, number][] = [
+  [255, 255, 178],
+  [254, 217, 118],
+  [254, 178, 76],
+  [253, 141, 60],
+  [240, 59, 32],
+  [189, 0, 38],
+  [128, 0, 38],
+];
+
+/** Interpolate a sequential palette at t in [0, 1]. */
+export function interpolatePalette(
+  palette: [number, number, number][],
+  t: number,
+  opacity: number = 200,
+): [number, number, number, number] {
+  const clamped = Math.max(0, Math.min(1, t));
+  const idx = clamped * (palette.length - 1);
+  const lo = Math.floor(idx);
+  const hi = Math.min(lo + 1, palette.length - 1);
+  const frac = idx - lo;
+  const cLo = palette[lo];
+  const cHi = palette[hi];
+  return [
+    Math.round(cLo[0] + (cHi[0] - cLo[0]) * frac),
+    Math.round(cLo[1] + (cHi[1] - cLo[1]) * frac),
+    Math.round(cLo[2] + (cHi[2] - cLo[2]) * frac),
+    opacity,
+  ];
+}
+
+/** Transport overlay colours */
+export const TRANSPORT_DOMAIN_COLOR: [number, number, number, number] = [156, 39, 176, 220];
+export const PARTICLE_DOMAIN_COLOR: [number, number, number, number] = [0, 150, 136, 220];
+export const SOLUTE_SOURCE_COLOR: [number, number, number, number] = [211, 47, 47, 230];
+export const PARTICLE_SOURCE_COLOR: [number, number, number, number] = [0, 121, 107, 230];
+export const PARTICLE_PATH_COLOR: [number, number, number, number] = [0, 77, 64, 200];
+
 /** Diverging color scale: red (negative) -> white (zero) -> blue (positive) */
 const DIVERGING_COLORS: [number, number, number][] = [
   [178, 24, 43],
@@ -162,3 +201,21 @@ export const DIVERSION_SOURCE_COLOR: [number, number, number, number] = [220, 12
 export const DIVERSION_SELECTED_COLOR: [number, number, number, number] = [255, 140, 0, 255];
 export const DIVERSION_DELIVERY_FILL: [number, number, number, number] = [255, 165, 0, 80];
 export const DIVERSION_DELIVERY_OUTLINE: [number, number, number, number] = [255, 140, 0, 200];
+
+/** Display names for root zone parameter quantities */
+export const RZ_QUANTITY_LABELS: Record<string, string> = {
+  initial_abstraction: 'Initial abstraction',
+  root_depth_scaling: 'Root-depth scaling',
+  curve_number: 'Curve number',
+};
+
+/** Compact number label for legends and tooltips */
+export function formatValue(v: number): string {
+  if (!isFinite(v)) return '';
+  const a = Math.abs(v);
+  if (a === 0) return '0';
+  if (a >= 1e5 || a < 1e-3) return v.toExponential(1);
+  if (a >= 100) return v.toFixed(0);
+  if (a >= 1) return v.toFixed(2);
+  return v.toPrecision(2);
+}

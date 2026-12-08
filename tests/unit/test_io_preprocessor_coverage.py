@@ -20,12 +20,9 @@ import numpy as np
 import pytest
 
 from pyiwfm.io.config import PreProcessorFileConfig
-from pyiwfm.io.preprocessor_writer import (
+from pyiwfm.io.preprocessor.writer import (
     PreProcessorWriter,
-    write_elements_file,
-    write_nodes_file,
     write_preprocessor_files,
-    write_stratigraphy_file,
 )
 
 # =============================================================================
@@ -69,13 +66,18 @@ def _make_mock_model(
     grid.subregions = {1: SimpleNamespace(name="Region_1")}
     model.grid = grid
 
-    # Mock stratigraphy
-    strat = MagicMock()
-    strat.n_layers = n_layers
-    strat.gs_elev = np.array([100.0] * n_nodes)
-    strat.top_elev = np.tile(np.array([90.0, 70.0])[:n_layers], (n_nodes, 1))
-    strat.bottom_elev = np.tile(np.array([70.0, 50.0])[:n_layers], (n_nodes, 1))
-    model.stratigraphy = strat
+    # Real Stratigraphy so the canonical writer path
+    # (mesh.write_stratigraphy → get_all_aquitard_thicknesses) works.
+    from pyiwfm.core.stratigraphy import Stratigraphy
+
+    model.stratigraphy = Stratigraphy(
+        n_layers=n_layers,
+        n_nodes=n_nodes,
+        gs_elev=np.array([100.0] * n_nodes),
+        top_elev=np.tile(np.array([90.0, 70.0])[:n_layers], (n_nodes, 1)),
+        bottom_elev=np.tile(np.array([70.0, 50.0])[:n_layers], (n_nodes, 1)),
+        active_node=np.ones((n_nodes, n_layers), dtype=bool),
+    )
 
     # Mock streams
     if has_streams:
@@ -280,17 +282,31 @@ class TestPreProcessorWriterClass:
         assert "AQF_L1" in content
 
     def test_write_stream_config(self, tmp_path: Path) -> None:
-        """Test write_stream_config with streams."""
+        """Test write_stream_config with streams (v4.x layout)."""
         model = _make_mock_model(has_streams=True)
-        config = PreProcessorFileConfig(output_dir=tmp_path)
+        config = PreProcessorFileConfig(output_dir=tmp_path, stream_version="4.2")
         writer = PreProcessorWriter(model, config)
 
         filepath = writer.write_stream_config()
 
         content = filepath.read_text()
+        # IWFM StreamsSpec layout (what PreProcessor reads)
+        assert content.startswith("#4.2")  # the version
         assert "STREAM CONFIGURATION FILE" in content
-        assert "NREACH" in content
-        assert "NSTRMNODE" in content
+        assert "/ NRH" in content
+        assert "/ NRTB" in content
+        assert "/ NSTRPINT" in content
+
+    def test_write_stream_config_v50(self, tmp_path: Path) -> None:
+        """v5.0: no NRTB and no rating tables."""
+        model = _make_mock_model(has_streams=True)
+        config = PreProcessorFileConfig(output_dir=tmp_path, stream_version="5.0")
+        content = PreProcessorWriter(model, config).write_stream_config().read_text()
+        assert content.startswith("#5.0")
+        assert "/ NRH" in content
+        assert "NRTB" not in content
+        assert "FACTLT" not in content
+        assert "/ NSTRPINT" in content
 
     def test_write_stream_config_no_streams(self, tmp_path: Path) -> None:
         """Test write_stream_config when streams is None."""
@@ -307,15 +323,15 @@ class TestPreProcessorWriterClass:
     def test_write_lake_config(self, tmp_path: Path) -> None:
         """Test write_lake_config with lakes."""
         model = _make_mock_model(has_lakes=True)
-        config = PreProcessorFileConfig(output_dir=tmp_path)
+        config = PreProcessorFileConfig(output_dir=tmp_path, lake_version="4.0")
         writer = PreProcessorWriter(model, config)
 
         filepath = writer.write_lake_config()
 
         content = filepath.read_text()
+        assert content.startswith("#4.0")  # the lake version of the simulation
         assert "LAKE CONFIGURATION FILE" in content
-        assert "NLAKES" in content
-        assert "Test Lake" in content
+        assert "/ NLAKE" in content  # IWFM layout: no lake names in this file
 
     def test_write_lake_config_no_lakes(self, tmp_path: Path) -> None:
         """Test write_lake_config when lakes is None."""
@@ -373,143 +389,25 @@ class TestConvenienceFunctions:
 
 
 # =============================================================================
-# Standalone Writer Functions
-# =============================================================================
-
-
-class TestStandaloneWriterFunctions:
-    """Tests for standalone write_nodes_file, write_elements_file, etc."""
-
-    def test_write_nodes_file_basic(self, tmp_path: Path) -> None:
-        """Test write_nodes_file standalone function."""
-        filepath = write_nodes_file(
-            output_path=tmp_path / "nodes.dat",
-            node_ids=np.array([1, 2, 3], dtype=np.int32),
-            x_coords=np.array([100.0, 200.0, 300.0]),
-            y_coords=np.array([400.0, 500.0, 600.0]),
-        )
-
-        assert filepath.exists()
-        content = filepath.read_text()
-        assert "NNODES" in content
-        assert "3" in content
-
-    def test_write_nodes_file_with_factor(self, tmp_path: Path) -> None:
-        """Test write_nodes_file with custom coordinate factor."""
-        filepath = write_nodes_file(
-            output_path=tmp_path / "nodes.dat",
-            node_ids=np.array([1], dtype=np.int32),
-            x_coords=np.array([100.0]),
-            y_coords=np.array([200.0]),
-            coord_factor=0.3048,
-        )
-
-        content = filepath.read_text()
-        assert "0.304800" in content
-        assert "FACTXY" in content
-
-    def test_write_elements_file_basic(self, tmp_path: Path) -> None:
-        """Test write_elements_file standalone function."""
-        filepath = write_elements_file(
-            output_path=tmp_path / "elements.dat",
-            element_ids=np.array([1, 2], dtype=np.int32),
-            vertices=np.array([[1, 2, 3, 4], [3, 4, 5, 6]], dtype=np.int32),
-            subregions=np.array([1, 1], dtype=np.int32),
-        )
-
-        assert filepath.exists()
-        content = filepath.read_text()
-        assert "NELEM" in content
-        assert "NSUBREGION" in content
-
-    def test_write_elements_file_with_names(self, tmp_path: Path) -> None:
-        """Test write_elements_file with custom subregion names."""
-        filepath = write_elements_file(
-            output_path=tmp_path / "elements.dat",
-            element_ids=np.array([1, 2], dtype=np.int32),
-            vertices=np.array([[1, 2, 3, 4], [3, 4, 5, 6]], dtype=np.int32),
-            subregions=np.array([1, 2], dtype=np.int32),
-            subregion_names={1: "North", 2: "South"},
-        )
-
-        content = filepath.read_text()
-        assert "North" in content
-        assert "South" in content
-
-    def test_write_stratigraphy_file_basic(self, tmp_path: Path) -> None:
-        """Test write_stratigraphy_file standalone function."""
-        filepath = write_stratigraphy_file(
-            output_path=tmp_path / "strat.dat",
-            node_ids=np.array([1, 2, 3], dtype=np.int32),
-            ground_surface=np.array([100.0, 100.0, 100.0]),
-            layer_tops=np.array([[90.0], [90.0], [90.0]]),
-            layer_bottoms=np.array([[70.0], [70.0], [70.0]]),
-        )
-
-        assert filepath.exists()
-        content = filepath.read_text()
-        assert "NLAYERS" in content
-        assert "AQT_L1" in content
-        assert "AQF_L1" in content
-
-    def test_write_stratigraphy_file_multi_layer(self, tmp_path: Path) -> None:
-        """Test write_stratigraphy_file with multiple layers."""
-        filepath = write_stratigraphy_file(
-            output_path=tmp_path / "strat.dat",
-            node_ids=np.array([1, 2], dtype=np.int32),
-            ground_surface=np.array([100.0, 100.0]),
-            layer_tops=np.array([[90.0, 70.0], [90.0, 70.0]]),
-            layer_bottoms=np.array([[70.0, 50.0], [70.0, 50.0]]),
-        )
-
-        content = filepath.read_text()
-        assert "AQT_L2" in content
-        assert "AQF_L2" in content
-
-    def test_write_stratigraphy_file_with_factor(self, tmp_path: Path) -> None:
-        """Test write_stratigraphy_file with custom elevation factor."""
-        filepath = write_stratigraphy_file(
-            output_path=tmp_path / "strat.dat",
-            node_ids=np.array([1], dtype=np.int32),
-            ground_surface=np.array([100.0]),
-            layer_tops=np.array([[90.0]]),
-            layer_bottoms=np.array([[70.0]]),
-            elev_factor=0.3048,
-        )
-
-        content = filepath.read_text()
-        assert "0.304800" in content
-        assert "FACTEL" in content
-
-    def test_write_nodes_file_creates_parent_dir(self, tmp_path: Path) -> None:
-        """Test write_nodes_file creates parent directory."""
-        filepath = write_nodes_file(
-            output_path=tmp_path / "nested" / "dir" / "nodes.dat",
-            node_ids=np.array([1], dtype=np.int32),
-            x_coords=np.array([100.0]),
-            y_coords=np.array([200.0]),
-        )
-
-        assert filepath.exists()
-        assert filepath.parent.exists()
-
-
-# =============================================================================
 # Preprocessor Reader Tests (io/preprocessor.py)
 # =============================================================================
 
 
 from pyiwfm.core.exceptions import FileFormatError  # noqa: E402
+from pyiwfm.io.ascii.reader import (  # noqa: E402
+    is_comment_line as _is_comment_line,
+)
+from pyiwfm.io.ascii.reader import (  # noqa: E402
+    strip_inline_comment as _strip_comment,
+)
 from pyiwfm.io.preprocessor import (  # noqa: E402
     PreProcessorConfig,
-    _is_comment_line,
-    _resolve_path,
-    _strip_comment,
     read_preprocessor_main,
     read_subregions_file,
     save_model_to_preprocessor,
     write_preprocessor_main,
 )
+from pyiwfm.io.preprocessor.reader import _resolve_path  # noqa: E402
 
 
 class TestHelperFunctions:
@@ -660,21 +558,21 @@ class TestReadSubregionsFile:
         """Non-integer NSUBREGION raises FileFormatError."""
         sr_file = tmp_path / "subregions.dat"
         sr_file.write_text("abc                             / NSUBREGION\n")
-        with pytest.raises(FileFormatError, match="Invalid NSUBREGION"):
+        with pytest.raises(FileFormatError, match="NSUBREGION"):
             read_subregions_file(sr_file)
 
     def test_read_missing_nsubregion(self, tmp_path: Path) -> None:
         """File with only comments raises FileFormatError."""
         sr_file = tmp_path / "subregions.dat"
         sr_file.write_text("C  Only comments\nC  More comments\n")
-        with pytest.raises(FileFormatError, match="Could not find NSUBREGION"):
+        with pytest.raises(FileFormatError, match="Required keyword 'NSUBREGION' not found"):
             read_subregions_file(sr_file)
 
     def test_read_invalid_subregion_id(self, tmp_path: Path) -> None:
         """Non-integer subregion ID raises FileFormatError."""
         sr_file = tmp_path / "subregions.dat"
         sr_file.write_text("1                               / NSUBREGION\nabc  Bad_ID_Region\n")
-        with pytest.raises(FileFormatError, match="Invalid subregion data"):
+        with pytest.raises(FileFormatError, match="subregion"):
             read_subregions_file(sr_file)
 
     def test_read_subregion_no_name(self, tmp_path: Path) -> None:

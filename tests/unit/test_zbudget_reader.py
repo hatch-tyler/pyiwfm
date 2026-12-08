@@ -1,5 +1,5 @@
 """
-Comprehensive tests for pyiwfm.io.zbudget module.
+Comprehensive tests for pyiwfm.io.budget.zone_reader module.
 
 Tests cover:
 - ZBudgetReader initialization
@@ -15,7 +15,7 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from pyiwfm.io.zbudget import (
+from pyiwfm.io.budget.zone_reader import (
     ZBUDGET_DATA_TYPES,
     ZBudgetHeader,
     ZBudgetReader,
@@ -749,8 +749,9 @@ class TestZoneDataEdgeCases:
         reader.header.delta_t_minutes = 43200  # 30 days in minutes
         times, values = reader.get_zone_data("Zone A", layer=1)
         assert len(times) == 24
-        # First time should be the start timestamp
-        assert times[0] == pytest.approx(datetime(2000, 1, 1).timestamp())
+        # First time is the start, as UTC epoch seconds whatever the local
+        # time zone (946684800 = 2000-01-01T00:00Z)
+        assert times[0] == 946684800.0
 
 
 class TestDataFrameEdgeCases:

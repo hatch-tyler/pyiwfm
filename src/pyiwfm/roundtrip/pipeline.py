@@ -397,6 +397,10 @@ class RoundtripPipeline:
                 str(self._baseline_dir),
                 ignore=_COPY_IGNORE_PATTERNS,
             )
+            # Results/ is skipped, but IWFM writes its outputs there and
+            # cannot create the folder itself.
+            if (self.config.source_model_dir / "Results").exists():
+                (self._baseline_dir / "Results").mkdir(parents=True, exist_ok=True)
 
             # Place executables in baseline dir
             if self._exes is None:

@@ -31,26 +31,33 @@ C-------------------------------------------------------------------------------
     {{ factk }}                   / FACTK
     {{ tunitk | pad_right(22) }}/ TUNITK
     {{ factl }}                   / FACTL
+C-------------------------------------------------------------------------------
+C   IL       CLAKE      DLAKE      ICETLK   ICPCPLK   NAMELK
+C-------------------------------------------------------------------------------
+{% for lake in lake_data %}
+    {{ lake.id | fortran_int(5) }}  {{ "%12.6g" | format(lake.conductivity) }}  {{ "%12.6g" | format(lake.thickness) }}          {{ lake.icetlk }}        {{ lake.icpcplk }}       {{ lake.name }}
+{% endfor %}
 C*******************************************************************************
 C                      Lake Outflow Rating Tables
-C
+C     The last elevation of a table is the maximum lake elevation, above
+C     which all inflow leaves the lake.
 C-------------------------------------------------------------------------------
 C   VALUE                 DESCRIPTION
 C-------------------------------------------------------------------------------
-    {{ factlkl }}                   / FACTLKL (elevation factor)
-    {{ factlkq }}                   / FACTLKQ (flow factor)
+    {{ factlkl }}                   / FACTLKL
+    {{ factlkq }}                   / FACTLKQ
     {{ tunitlkq | pad_right(22) }}/ TUNITLKQ
 C-------------------------------------------------------------------------------
-C   IL   CLAKE   DLAKE   ICETLK  ICPCPLK  NPOINTS  NAMELK
+C   IL     NPOINTS     LKL      LKQ
 C-------------------------------------------------------------------------------
 {% for lake in lake_data %}
-    {{ lake.id | fortran_int(5) }}     {{ lake.conductivity | fortran_float(4, 1) }}      {{ lake.thickness | fortran_float(3, 1) }}          {{ lake.icetlk }}        {{ lake.icpcplk }}   {{ lake.n_rating_points | fortran_int(5) }}       {{ lake.name }}
-{% if lake.rating_points %}
-C   Rating table: Elevation  Flow
 {% for pt in lake.rating_points %}
-    {{ pt.elevation | fortran_float(14, 4) }}  {{ pt.flow | fortran_float(14, 4) }}
-{% endfor %}
+{% if loop.first %}
+    {{ lake.id | fortran_int(5) }}  {{ lake.n_rating_points | fortran_int(5) }}  {{ "%16.10g" | format(pt.elevation) }}  {{ "%16.10g" | format(pt.flow) }}
+{% else %}
+                  {{ "%16.10g" | format(pt.elevation) }}  {{ "%16.10g" | format(pt.flow) }}
 {% endif %}
+{% endfor %}
 {% endfor %}
 C*******************************************************************************
 C                           Initial Lake Elevations
@@ -63,5 +70,5 @@ C-------------------------------------------------------------------------------
 C    ILAKE     HLAKE
 C-------------------------------------------------------------------------------
 {% for lake in lake_data %}
-       {{ lake.id }}       {{ lake.initial_elevation | fortran_float(8, 1) }}
+       {{ lake.id }}       {{ "%14.8g" | format(lake.initial_elevation) }}
 {% endfor %}

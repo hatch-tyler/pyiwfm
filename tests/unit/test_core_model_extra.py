@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
+from pyiwfm.core.exceptions import ComponentError
 from pyiwfm.core.model import (
     IWFMModel,
     _build_reaches_from_node_reach_ids,
@@ -184,8 +185,13 @@ class TestFromPreprocessorStreamFallback:
 
         with (
             patch("pyiwfm.io.preprocessor.read_preprocessor_main", return_value=mock_pp_config),
-            patch("pyiwfm.io.ascii.read_nodes", return_value={1: MagicMock(), 2: MagicMock()}),
-            patch("pyiwfm.io.ascii.read_elements", return_value=({1: MagicMock()}, 1, {})),
+            patch(
+                "pyiwfm.io.preprocessor.mesh.read_nodes",
+                return_value={1: MagicMock(), 2: MagicMock()},
+            ),
+            patch(
+                "pyiwfm.io.preprocessor.mesh.read_elements", return_value=({1: MagicMock()}, 1, {})
+            ),
             patch("pyiwfm.core.mesh.AppGrid", return_value=mock_mesh),
             patch("pyiwfm.io.streams.StreamReader", return_value=mock_stream_reader),
             patch("pyiwfm.io.streams.StreamSpecReader", return_value=mock_spec_reader),
@@ -228,8 +234,13 @@ class TestFromPreprocessorStreamFallback:
 
         with (
             patch("pyiwfm.io.preprocessor.read_preprocessor_main", return_value=mock_pp_config),
-            patch("pyiwfm.io.ascii.read_nodes", return_value={1: MagicMock(), 2: MagicMock()}),
-            patch("pyiwfm.io.ascii.read_elements", return_value=({1: MagicMock()}, 1, {})),
+            patch(
+                "pyiwfm.io.preprocessor.mesh.read_nodes",
+                return_value={1: MagicMock(), 2: MagicMock()},
+            ),
+            patch(
+                "pyiwfm.io.preprocessor.mesh.read_elements", return_value=({1: MagicMock()}, 1, {})
+            ),
             patch("pyiwfm.core.mesh.AppGrid", return_value=mock_mesh),
             patch("pyiwfm.io.streams.StreamReader", return_value=mock_stream_reader),
             patch("pyiwfm.io.streams.StreamSpecReader", return_value=mock_spec_reader),
@@ -360,7 +371,7 @@ class TestFromSimWithPPGroundwater:
 
         with (
             patch("pyiwfm.io.groundwater.GWMainFileReader") as mock_gw_cls,
-            patch("pyiwfm.io.gw_boundary.GWBoundaryReader") as mock_bc_cls,
+            patch("pyiwfm.io.groundwater.boundary.GWBoundaryReader") as mock_bc_cls,
         ):
             mock_gw_cls.return_value.read.return_value = gw_config
             mock_bc_cls.return_value.read.return_value = bc_config
@@ -440,7 +451,7 @@ class TestFromSimWithPPGroundwater:
 
         with (
             patch("pyiwfm.io.groundwater.GWMainFileReader") as mock_gw_cls,
-            patch("pyiwfm.io.gw_pumping.PumpingReader") as mock_pump_cls,
+            patch("pyiwfm.io.groundwater.pumping.PumpingReader") as mock_pump_cls,
         ):
             mock_gw_cls.return_value.read.return_value = gw_config
             mock_pump_cls.return_value.read.return_value = pump_config
@@ -481,7 +492,7 @@ class TestFromSimWithPPGroundwater:
 
         with (
             patch("pyiwfm.io.groundwater.GWMainFileReader") as mock_gw_cls,
-            patch("pyiwfm.io.gw_pumping.PumpingReader") as mock_pump_cls,
+            patch("pyiwfm.io.groundwater.pumping.PumpingReader") as mock_pump_cls,
             patch("pyiwfm.io.groundwater.GroundwaterReader") as mock_gw_reader_cls,
         ):
             mock_gw_cls.return_value.read.return_value = gw_config
@@ -546,7 +557,7 @@ class TestFromSimWithPPGroundwater:
 
         with (
             patch("pyiwfm.io.groundwater.GWMainFileReader") as mock_gw_cls,
-            patch("pyiwfm.io.gw_tiledrain.TileDrainReader") as mock_td_cls,
+            patch("pyiwfm.io.groundwater.tiledrain.TileDrainReader") as mock_td_cls,
         ):
             mock_gw_cls.return_value.read.return_value = gw_config
             mock_td_cls.return_value.read.return_value = td_config
@@ -584,7 +595,7 @@ class TestFromSimWithPPGroundwater:
 
         with (
             patch("pyiwfm.io.groundwater.GWMainFileReader") as mock_gw_cls,
-            patch("pyiwfm.io.gw_tiledrain.TileDrainReader") as mock_td_cls,
+            patch("pyiwfm.io.groundwater.tiledrain.TileDrainReader") as mock_td_cls,
         ):
             mock_gw_cls.return_value.read.return_value = gw_config
             mock_td_cls.return_value.read.side_effect = ValueError("td fail")
@@ -638,7 +649,7 @@ class TestFromSimWithPPGroundwater:
 
         with (
             patch("pyiwfm.io.groundwater.GWMainFileReader") as mock_gw_cls,
-            patch("pyiwfm.io.gw_subsidence.SubsidenceReader") as mock_subs_cls,
+            patch("pyiwfm.io.groundwater.subsidence.SubsidenceReader") as mock_subs_cls,
         ):
             mock_gw_cls.return_value.read.return_value = gw_config
             mock_subs_cls.return_value.read.return_value = subs_config
@@ -676,7 +687,7 @@ class TestFromSimWithPPGroundwater:
 
         with (
             patch("pyiwfm.io.groundwater.GWMainFileReader") as mock_gw_cls,
-            patch("pyiwfm.io.gw_subsidence.SubsidenceReader") as mock_subs_cls,
+            patch("pyiwfm.io.groundwater.subsidence.SubsidenceReader") as mock_subs_cls,
         ):
             mock_gw_cls.return_value.read.return_value = gw_config
             mock_subs_cls.return_value.read.side_effect = ValueError("subs fail")
@@ -1022,7 +1033,7 @@ class TestFromSimWithPPStreamDetails:
 
         with (
             patch("pyiwfm.io.streams.StreamMainFileReader") as mock_sc_cls,
-            patch("pyiwfm.io.stream_bypass.BypassSpecReader") as mock_byp_cls,
+            patch("pyiwfm.io.streams.bypass.BypassSpecReader") as mock_byp_cls,
         ):
             mock_sc_cls.return_value.read.return_value = stream_config
             mock_byp_cls.return_value.read.return_value = byp_config
@@ -1073,7 +1084,7 @@ class TestFromSimWithPPStreamDetails:
 
         with (
             patch("pyiwfm.io.streams.StreamMainFileReader") as mock_sc_cls,
-            patch("pyiwfm.io.stream_diversion.DiversionSpecReader") as mock_div_cls,
+            patch("pyiwfm.io.streams.diversion.DiversionSpecReader") as mock_div_cls,
         ):
             mock_sc_cls.return_value.read.return_value = stream_config
             mock_div_cls.return_value.read.return_value = div_config
@@ -1100,7 +1111,7 @@ class TestFromSimWithPPStreamDetails:
 
         with (
             patch("pyiwfm.io.streams.StreamMainFileReader") as mock_sc_cls,
-            patch("pyiwfm.io.stream_inflow.InflowReader") as mock_inf_cls,
+            patch("pyiwfm.io.streams.inflow.InflowReader") as mock_inf_cls,
         ):
             mock_sc_cls.return_value.read.return_value = stream_config
             mock_inf_cls.return_value.read.return_value = inflow_config
@@ -1279,10 +1290,10 @@ class TestFromSimWithPPRootZone:
 
         with (
             patch("pyiwfm.io.rootzone.RootZoneMainFileReader") as mock_rz_cls,
-            patch("pyiwfm.io.rootzone_v4x.NonPondedCropReaderV4x") as mock_np_cls,
-            patch("pyiwfm.io.rootzone_v4x.PondedCropReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.UrbanReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.NativeRiparianReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NonPondedCropReaderV4x") as mock_np_cls,
+            patch("pyiwfm.io.rootzone.v4x.PondedCropReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.UrbanReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NativeRiparianReaderV4x"),
         ):
             mock_rz_cls.return_value.read.return_value = rz_config
             mock_np_cls.return_value.read.return_value = np_cfg
@@ -1311,10 +1322,10 @@ class TestFromSimWithPPRootZone:
 
         with (
             patch("pyiwfm.io.rootzone.RootZoneMainFileReader") as mock_rz_cls,
-            patch("pyiwfm.io.rootzone_v4x.NonPondedCropReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.PondedCropReaderV4x") as mock_p_cls,
-            patch("pyiwfm.io.rootzone_v4x.UrbanReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.NativeRiparianReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NonPondedCropReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.PondedCropReaderV4x") as mock_p_cls,
+            patch("pyiwfm.io.rootzone.v4x.UrbanReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NativeRiparianReaderV4x"),
         ):
             mock_rz_cls.return_value.read.return_value = rz_config
             mock_p_cls.return_value.read.return_value = p_cfg
@@ -1337,10 +1348,10 @@ class TestFromSimWithPPRootZone:
 
         with (
             patch("pyiwfm.io.rootzone.RootZoneMainFileReader") as mock_rz_cls,
-            patch("pyiwfm.io.rootzone_v4x.NonPondedCropReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.PondedCropReaderV4x") as mock_p_cls,
-            patch("pyiwfm.io.rootzone_v4x.UrbanReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.NativeRiparianReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NonPondedCropReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.PondedCropReaderV4x") as mock_p_cls,
+            patch("pyiwfm.io.rootzone.v4x.UrbanReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NativeRiparianReaderV4x"),
         ):
             mock_rz_cls.return_value.read.return_value = rz_config
             mock_p_cls.return_value.read.side_effect = ValueError("ponded fail")
@@ -1362,10 +1373,10 @@ class TestFromSimWithPPRootZone:
 
         with (
             patch("pyiwfm.io.rootzone.RootZoneMainFileReader") as mock_rz_cls,
-            patch("pyiwfm.io.rootzone_v4x.NonPondedCropReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.PondedCropReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.UrbanReaderV4x") as mock_u_cls,
-            patch("pyiwfm.io.rootzone_v4x.NativeRiparianReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NonPondedCropReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.PondedCropReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.UrbanReaderV4x") as mock_u_cls,
+            patch("pyiwfm.io.rootzone.v4x.NativeRiparianReaderV4x"),
         ):
             mock_rz_cls.return_value.read.return_value = rz_config
             mock_u_cls.return_value.read.side_effect = ValueError("urban fail")
@@ -1387,10 +1398,10 @@ class TestFromSimWithPPRootZone:
 
         with (
             patch("pyiwfm.io.rootzone.RootZoneMainFileReader") as mock_rz_cls,
-            patch("pyiwfm.io.rootzone_v4x.NonPondedCropReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.PondedCropReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.UrbanReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.NativeRiparianReaderV4x") as mock_n_cls,
+            patch("pyiwfm.io.rootzone.v4x.NonPondedCropReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.PondedCropReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.UrbanReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NativeRiparianReaderV4x") as mock_n_cls,
         ):
             mock_rz_cls.return_value.read.return_value = rz_config
             mock_n_cls.return_value.read.side_effect = ValueError("native fail")
@@ -1442,10 +1453,10 @@ class TestFromSimWithPPRootZone:
 
         with (
             patch("pyiwfm.io.rootzone.RootZoneMainFileReader") as mock_rz_cls,
-            patch("pyiwfm.io.rootzone_nonponded.NonPondedCropReader") as mock_np_cls,
-            patch("pyiwfm.io.rootzone_ponded.PondedCropReader") as mock_p_cls,
-            patch("pyiwfm.io.rootzone_urban.UrbanLandUseReader") as mock_u_cls,
-            patch("pyiwfm.io.rootzone_native.NativeRiparianReader") as mock_nr_cls,
+            patch("pyiwfm.io.rootzone.nonponded.NonPondedCropReader") as mock_np_cls,
+            patch("pyiwfm.io.rootzone.ponded.PondedCropReader") as mock_p_cls,
+            patch("pyiwfm.io.rootzone.urban.UrbanLandUseReader") as mock_u_cls,
+            patch("pyiwfm.io.rootzone.native.NativeRiparianReader") as mock_nr_cls,
         ):
             mock_rz_cls.return_value.read.return_value = rz_config
             mock_np_cls.return_value.read.return_value = np_cfg
@@ -1482,10 +1493,10 @@ class TestFromSimWithPPRootZone:
 
         with (
             patch("pyiwfm.io.rootzone.RootZoneMainFileReader") as mock_rz_cls,
-            patch("pyiwfm.io.rootzone_nonponded.NonPondedCropReader") as mock_np_cls,
-            patch("pyiwfm.io.rootzone_ponded.PondedCropReader") as mock_p_cls,
-            patch("pyiwfm.io.rootzone_urban.UrbanLandUseReader") as mock_u_cls,
-            patch("pyiwfm.io.rootzone_native.NativeRiparianReader") as mock_nr_cls,
+            patch("pyiwfm.io.rootzone.nonponded.NonPondedCropReader") as mock_np_cls,
+            patch("pyiwfm.io.rootzone.ponded.PondedCropReader") as mock_p_cls,
+            patch("pyiwfm.io.rootzone.urban.UrbanLandUseReader") as mock_u_cls,
+            patch("pyiwfm.io.rootzone.native.NativeRiparianReader") as mock_nr_cls,
         ):
             mock_rz_cls.return_value.read.return_value = rz_config
             mock_np_cls.return_value.read.side_effect = ValueError("np fail")
@@ -1521,10 +1532,10 @@ class TestFromSimWithPPRootZone:
 
         with (
             patch("pyiwfm.io.rootzone.RootZoneMainFileReader") as mock_rz_cls,
-            patch("pyiwfm.io.rootzone_v4x.NonPondedCropReaderV4x") as mock_np_cls,
-            patch("pyiwfm.io.rootzone_v4x.PondedCropReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.UrbanReaderV4x"),
-            patch("pyiwfm.io.rootzone_v4x.NativeRiparianReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NonPondedCropReaderV4x") as mock_np_cls,
+            patch("pyiwfm.io.rootzone.v4x.PondedCropReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.UrbanReaderV4x"),
+            patch("pyiwfm.io.rootzone.v4x.NativeRiparianReaderV4x"),
         ):
             mock_rz_cls.return_value.read.return_value = rz_config
             mock_np_cls.return_value.read.return_value = np_cfg
@@ -1575,7 +1586,7 @@ class TestValidateComponentsSWUZ:
         """Small watershed validation failure is captured."""
         model = IWFMModel(name="Test")
         mock_sw = MagicMock()
-        mock_sw.validate.side_effect = ValueError("SW error")
+        mock_sw.validate.side_effect = ComponentError("SW error")
         model.small_watersheds = mock_sw
 
         warnings = model.validate_components()
@@ -1586,7 +1597,7 @@ class TestValidateComponentsSWUZ:
         """Unsaturated zone validation failure is captured."""
         model = IWFMModel(name="Test")
         mock_uz = MagicMock()
-        mock_uz.validate.side_effect = ValueError("UZ error")
+        mock_uz.validate.side_effect = ComponentError("UZ error")
         model.unsaturated_zone = mock_uz
 
         warnings = model.validate_components()

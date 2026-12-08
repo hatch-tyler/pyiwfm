@@ -6,7 +6,7 @@ import { useState, useEffect } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import CircularProgress from '@mui/material/CircularProgress';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import { fetchWaterBalance } from '../../api/client';
 import type { WaterBalanceData } from '../../api/client';
 

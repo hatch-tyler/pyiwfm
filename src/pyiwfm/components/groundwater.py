@@ -175,14 +175,22 @@ class BoundaryCondition:
             "constrained_general_head",
         )
         if self.bc_type not in valid_types:
-            raise ValueError(f"bc_type must be one of {valid_types}")
+            raise ComponentError(
+                f"bc_type {self.bc_type!r} is invalid; must be one of {valid_types}"
+            )
 
         if len(self.nodes) != len(self.values):
-            raise ValueError("nodes and values must have same length")
+            raise ComponentError(
+                f"BoundaryCondition: nodes and values length mismatch "
+                f"({len(self.nodes)} vs {len(self.values)})"
+            )
 
         if self.bc_type in ("general_head", "constrained_general_head"):
             if len(self.conductance) != len(self.nodes):
-                raise ValueError(f"{self.bc_type} BC requires conductance for each node")
+                raise ComponentError(
+                    f"{self.bc_type} BC requires conductance for each node "
+                    f"({len(self.conductance)} conductance values vs {len(self.nodes)} nodes)"
+                )
 
     def __repr__(self) -> str:
         return f"BoundaryCondition(id={self.id}, type={self.bc_type}, n_nodes={len(self.nodes)})"
@@ -400,6 +408,43 @@ class HydrographLocation:
 
 
 @dataclass
+class BCTimeSeries:
+    """Time-series boundary condition data of a model built in Python
+    (written as the BC time-series data file, ``BoundTSD.dat``).
+
+    A boundary condition uses column ``k`` of ``values`` when its
+    ``ts_column`` is ``k`` (1-based). Columns used by specified-head (or
+    general-head) boundary conditions hold heads; columns used by
+    specified-flow boundary conditions hold rates per day (negative out of
+    the aquifer), which the writer turns into volumes per data interval as
+    IWFM reads them.
+
+    Attributes:
+        times: Time stamp of each record: the end of the interval it covers
+        values: Array of shape (n_times, n_columns)
+    """
+
+    times: list[Any]
+    values: NDArray[np.float64]
+
+    def __post_init__(self) -> None:
+        self.values = np.atleast_2d(np.asarray(self.values, dtype=float))
+        if self.values.shape[0] != len(self.times):
+            if self.values.shape[1] == len(self.times) and self.values.shape[0] == 1:
+                self.values = self.values.T
+            else:
+                raise ComponentError(
+                    f"BCTimeSeries: {len(self.times)} times but values of shape {self.values.shape}"
+                )
+        if len(self.times) < 2:
+            raise ComponentError("BCTimeSeries needs at least two records")
+
+    @property
+    def n_columns(self) -> int:
+        return int(self.values.shape[1])
+
+
+@dataclass
 class AppGW(BaseComponent):
     """
     Groundwater application component.
@@ -426,6 +471,10 @@ class AppGW(BaseComponent):
     boundary_conditions: list[BoundaryCondition] = field(default_factory=list)
     tile_drains: dict[int, TileDrain] = field(default_factory=dict)
     element_pumping: list[ElementPumping] = field(default_factory=list)
+    # Element groups that pumping is delivered to (destination type 3):
+    # group ID -> element IDs, for wells and for element pumping
+    well_element_groups: dict[int, list[int]] = field(default_factory=dict)
+    element_pumping_groups: dict[int, list[int]] = field(default_factory=dict)
     subsidence: list[Subsidence] = field(default_factory=list)
     node_subsidence: list[NodeSubsidence] = field(default_factory=list)
     sub_irrigations: list[SubIrrigation] = field(default_factory=list)
@@ -443,6 +492,9 @@ class AppGW(BaseComponent):
     # Time series file paths for lazy loading
     pumping_ts_file: Any = field(default=None, repr=False)
     bc_ts_file: Any = field(default=None, repr=False)
+    # Time-series BC data of a model built in Python (used when there is no
+    # bc_ts_file to copy)
+    bc_time_series: BCTimeSeries | None = field(default=None, repr=False)
     # Boundary node flow output (NOUTB section in BC_MAIN)
     n_bc_output_nodes: int = 0
     bc_output_file: str = ""

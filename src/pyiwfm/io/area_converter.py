@@ -34,7 +34,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from pyiwfm.io.rootzone_area import _has_date, _is_comment, _strip_description
+from pyiwfm.io.rootzone.area import _has_date, _is_comment, _strip_description
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ def convert_area_to_hdf(
 
     logger.info("Converting %s -> %s (label=%s)", text_path, hdf_path, label)
 
-    with open(text_path) as fh:
+    with open(text_path, encoding="utf-8") as fh:
         # --- Read header (3 non-comment, non-blank lines) ---
         header_vals: list[str] = []
         while len(header_vals) < 3:

@@ -9,6 +9,7 @@ import type {
   CrossSectionData, LakeRatingData, ReachProfileData,
   DiversionDetail, SmallWatershed, ZoneInfo,
   StreamNodeRatingData,
+  TransportSummary, RootZoneParamQuantity, RootZoneLandUse,
 } from '../api/client';
 
 export interface ViewerState {
@@ -111,6 +112,31 @@ export interface ViewerState {
   // === Phase 3: Additional overlays ===
   showSmallWatersheds: boolean;
   showDiversions: boolean;
+
+  // === Transport overlay (IWFM 2026) ===
+  transportSummary: TransportSummary | null;
+  showTransportDomains: boolean;
+  showTransportSources: boolean;
+  showConcentration: boolean;
+  showParticlePaths: boolean;
+  concentrationTimeIndex: number;
+  concentrationLayer: number;
+  concentrationLogScale: boolean;
+  concentrationTimes: string[];
+  concentrationNLayers: number;
+  /** Unit label for concentrations; IWFM does not record one (set by the user) */
+  concentrationUnit: string;
+  /** Output times of the particle paths (IWFM time stamps), once loaded */
+  particleTimes: string[];
+  /** Current time of the map's shared time slider (ms), null = first time */
+  timelineTime: number | null;
+
+  // === Root zone parameter colouring (mapColorProperty === 'rootzone_param') ===
+  rzParamQuantity: RootZoneParamQuantity;
+  rzParamLandUse: RootZoneLandUse;
+  rzParamIndex: number;
+  /** Land uses / categories with v4.x data; null until probed or when none */
+  rzParamOptions: { land_uses: RootZoneLandUse[]; categories: Record<string, string[]> } | null;
 
   // === Watershed detail ===
   selectedWatershedId: number | null;
@@ -247,6 +273,28 @@ export interface ViewerState {
   setShowSmallWatersheds: (show: boolean) => void;
   setShowDiversions: (show: boolean) => void;
 
+  // Transport overlay
+  setTransportSummary: (s: TransportSummary | null) => void;
+  setShowTransportDomains: (show: boolean) => void;
+  setShowTransportSources: (show: boolean) => void;
+  setShowConcentration: (show: boolean) => void;
+  setShowParticlePaths: (show: boolean) => void;
+  setConcentrationTimeIndex: (i: number) => void;
+  setConcentrationLayer: (layer: number) => void;
+  setConcentrationLogScale: (log: boolean) => void;
+  setConcentrationTimes: (times: string[], nLayers: number) => void;
+  setConcentrationUnit: (unit: string) => void;
+  setParticleTimes: (times: string[]) => void;
+  setTimelineTime: (t: number | null) => void;
+
+  // Root zone parameter colouring
+  setRzParamQuantity: (q: RootZoneParamQuantity) => void;
+  setRzParamLandUse: (lu: RootZoneLandUse) => void;
+  setRzParamIndex: (i: number) => void;
+  setRzParamOptions: (
+    opts: { land_uses: RootZoneLandUse[]; categories: Record<string, string[]> } | null,
+  ) => void;
+
   // Watershed detail
   setSelectedWatershedId: (id: number | null) => void;
   setSelectedWatershedDetail: (detail: SmallWatershed | null) => void;
@@ -295,6 +343,22 @@ export interface ViewerState {
 
   // Observations
   setObservations: (obs: ObservationFile[]) => void;
+}
+
+function readStoredString(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredString(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // storage unavailable: keep the value for this session only
+  }
 }
 
 export const useViewerStore = create<ViewerState>((set) => ({
@@ -397,6 +461,27 @@ export const useViewerStore = create<ViewerState>((set) => ({
   // Phase 3 overlays
   showSmallWatersheds: false,
   showDiversions: false,
+
+  // Transport overlay
+  transportSummary: null,
+  showTransportDomains: true,
+  showTransportSources: true,
+  showConcentration: false,
+  showParticlePaths: false,
+  concentrationTimeIndex: 0,
+  concentrationLayer: 1,
+  concentrationLogScale: false,
+  concentrationTimes: [],
+  concentrationNLayers: 1,
+  concentrationUnit: readStoredString('pyiwfm.concentrationUnit'),
+  particleTimes: [],
+  timelineTime: null,
+
+  // Root zone parameter colouring
+  rzParamQuantity: 'initial_abstraction',
+  rzParamLandUse: 'nonponded',
+  rzParamIndex: 0,
+  rzParamOptions: null,
 
   // Watershed detail
   selectedWatershedId: null,
@@ -552,6 +637,31 @@ export const useViewerStore = create<ViewerState>((set) => ({
   // Phase 3 overlays
   setShowSmallWatersheds: (show) => set({ showSmallWatersheds: show }),
   setShowDiversions: (show) => set({ showDiversions: show }),
+
+  // Transport overlay
+  setTransportSummary: (s) => set({ transportSummary: s }),
+  setShowTransportDomains: (show) => set({ showTransportDomains: show }),
+  setShowTransportSources: (show) => set({ showTransportSources: show }),
+  setShowConcentration: (show) => set({ showConcentration: show }),
+  setShowParticlePaths: (show) => set({ showParticlePaths: show }),
+  setConcentrationTimeIndex: (i) => set({ concentrationTimeIndex: i }),
+  setConcentrationLayer: (layer) => set({ concentrationLayer: layer }),
+  setConcentrationLogScale: (log) => set({ concentrationLogScale: log }),
+  setConcentrationTimes: (times, nLayers) => set({
+    concentrationTimes: times, concentrationNLayers: nLayers,
+  }),
+  setConcentrationUnit: (unit) => {
+    writeStoredString('pyiwfm.concentrationUnit', unit);
+    set({ concentrationUnit: unit });
+  },
+  setParticleTimes: (times) => set({ particleTimes: times }),
+  setTimelineTime: (t) => set({ timelineTime: t }),
+
+  // Root zone parameter colouring (land use change resets the category)
+  setRzParamQuantity: (q) => set({ rzParamQuantity: q }),
+  setRzParamLandUse: (lu) => set({ rzParamLandUse: lu, rzParamIndex: 0 }),
+  setRzParamIndex: (i) => set({ rzParamIndex: i }),
+  setRzParamOptions: (opts) => set({ rzParamOptions: opts }),
 
   // Watershed detail (mutual exclusion with element detail)
   setSelectedWatershedId: (id) => set(

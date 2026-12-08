@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import matplotlib
 
@@ -519,7 +519,7 @@ def plot_budget_stacked(
     ax.set_title(title)
 
     if show_legend:
-        fig.legend(loc=legend_loc)
+        fig.legend(loc=cast(Any, legend_loc))
 
     _rotate_date_labels(ax)
 
@@ -1030,3 +1030,45 @@ class BudgetPlotter:
             self.bar_chart()
         if self._fig is not None:
             self._fig.savefig(output_path, dpi=dpi, bbox_inches="tight", **kwargs)
+
+
+def plot_budget_balance_check(
+    report: Any,
+    tolerance_percent: float = 1.0,
+    ax: Axes | None = None,
+    figsize: tuple[float, float] = (10, 4),
+) -> tuple[Figure, Axes]:
+    """Mass-balance error over time from :func:`pyiwfm.io.budget.check_budget_balance`.
+
+    Plots the per-timestep percent error with the tolerance line and marks
+    the steps that exceed it.  Budgets that are not mass balances (method
+    ``"none"``) get an explanatory title instead of a flat line.
+    """
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.get_figure()  # type: ignore[assignment]
+    recs = report.records
+    x = np.arange(len(recs))
+    pct = np.array([r.percent_error for r in recs], dtype=float)
+    labels = [r.date[:10] for r in recs]
+    title = f"{report.budget_type} - {report.location}"
+    if getattr(report, "method", "") == "none":
+        ax.set_title(f"{title}: not a mass balance (no Discrepancy column)")
+        return fig, ax
+    ax.plot(x, pct, lw=1.0, color="tab:blue", label="percent error")
+    bad = pct > tolerance_percent
+    if bad.any():
+        ax.plot(x[bad], pct[bad], "o", ms=3, color="tab:red", label="over tolerance")
+    ax.axhline(tolerance_percent, color="0.4", ls="--", lw=0.8, label=f"{tolerance_percent}%")
+    step = max(1, len(labels) // 10)
+    ax.set_xticks(x[::step])
+    ax.set_xticklabels(labels[::step], rotation=45, ha="right", fontsize=8)
+    ax.set_ylabel("|discrepancy| / max(in, out)  [%]")
+    method = getattr(report, "method", "")
+    ax.set_title(
+        f"{title}: max {report.max_percent_error:.3g}%, {report.n_violations} step(s) over "
+        f"tolerance" + (f" [{method}]" if method else "")
+    )
+    ax.legend(fontsize=8)
+    return fig, ax

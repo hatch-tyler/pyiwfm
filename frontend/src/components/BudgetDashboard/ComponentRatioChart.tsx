@@ -5,7 +5,7 @@
 
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { BudgetData, BudgetUnitsMetadata } from '../../api/client';
 import { computeComponentRatio } from './budgetAnalysis';
 import type { ClassifiedBudget } from './budgetSplitter';

@@ -165,8 +165,9 @@ class TestRoundtripSampleModel:
         """Outputs match baseline within tolerance."""
         _assert_results_match(self.config)
 
-    def test_full_pipeline(self) -> None:
-        """End-to-end: pipeline.run() succeeds."""
+    def test_full_pipeline(self, iwfm_executables: object) -> None:
+        """End-to-end: pipeline.run() succeeds (needs IWFM executables for
+        this platform; there is no official Linux build of 2026.0.1848)."""
         _assert_full_pipeline(self.config)
 
 

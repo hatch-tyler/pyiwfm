@@ -27,10 +27,10 @@ from pyiwfm.io import save_complete_model
 
 
 @pytest.fixture
-def loaded_sample_model(sample_model_path: Path) -> IWFMModel:
+def loaded_sample_model(sample_model_path: Path, sample_simulation_main: Path) -> IWFMModel:
     """Load the IWFM Sample Model with both simulation and preprocessor files."""
     return IWFMModel.from_simulation_with_preprocessor(
-        simulation_file=sample_model_path / "Simulation" / "Simulation_MAIN.IN",
+        simulation_file=sample_simulation_main,
         preprocessor_file=sample_model_path / "Preprocessor" / "PreProcessor_MAIN.IN",
     )
 
@@ -41,13 +41,21 @@ def _roundtrip_save_and_reload(
 ) -> IWFMModel:
     """Save the model and reload it — used to assert mutations persist."""
     save_complete_model(model, output_dir)
+
     # Find the simulation file in the output dir
-    sim_candidates = list(output_dir.rglob("Simulation_MAIN.IN")) or list(
-        output_dir.rglob("Simulation*.in")
-    )
-    pp_candidates = list(output_dir.rglob("PreProcessor_MAIN.IN")) or list(
-        output_dir.rglob("PreProcessor*.in")
-    )
+    # Case-insensitive: pyiwfm writes Preprocessor/Preprocessor.in, and
+    # file names are case sensitive on Linux
+    def _find(prefix: str) -> list[Path]:
+        return sorted(
+            p
+            for p in output_dir.rglob("*")
+            if p.is_file()
+            and p.suffix.lower() == ".in"
+            and p.name.lower().startswith(prefix.lower())
+        )
+
+    sim_candidates = _find("Simulation")
+    pp_candidates = _find("PreProcessor")
     assert sim_candidates, f"No simulation file written to {output_dir}"
     assert pp_candidates, f"No preprocessor file written to {output_dir}"
     return IWFMModel.from_simulation_with_preprocessor(

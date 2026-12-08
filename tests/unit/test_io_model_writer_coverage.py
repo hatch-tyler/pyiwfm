@@ -257,7 +257,7 @@ class TestTimeSeriesCopierConvertTextToDss:
 
         with (
             patch(
-                "pyiwfm.io.timeseries_ascii.TimeSeriesReader",
+                "pyiwfm.io.timeseries.ascii.TimeSeriesReader",
                 return_value=mock_reader_instance,
             ),
             patch(
@@ -272,7 +272,7 @@ class TestTimeSeriesCopierConvertTextToDss:
                 return_value="1MON",
             ),
             patch(
-                "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+                "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
                 return_value=mock_ts_writer_instance,
             ),
         ):
@@ -317,7 +317,7 @@ class TestTimeSeriesCopierConvertTextToDss:
 
         with (
             patch(
-                "pyiwfm.io.timeseries_ascii.TimeSeriesReader",
+                "pyiwfm.io.timeseries.ascii.TimeSeriesReader",
                 return_value=mock_reader_instance,
             ),
             patch(
@@ -503,7 +503,7 @@ class TestCompleteModelWriterSmallWatersheds:
         mock_sw_writer.write_all.return_value = {"main": config.get_path("swshed_main")}
 
         with patch(
-            "pyiwfm.io.small_watershed_writer.SmallWatershedComponentWriter",
+            "pyiwfm.io.small_watershed.writer.SmallWatershedComponentWriter",
             return_value=mock_sw_writer,
         ):
             writer._write_small_watersheds(result)
@@ -526,7 +526,7 @@ class TestCompleteModelWriterSmallWatersheds:
         result = ModelWriteResult()
 
         with patch(
-            "pyiwfm.io.small_watershed_writer.SmallWatershedComponentWriter",
+            "pyiwfm.io.small_watershed.writer.SmallWatershedComponentWriter",
             side_effect=RuntimeError("writer broken"),
         ):
             writer._write_small_watersheds(result)
@@ -554,7 +554,7 @@ class TestCompleteModelWriterUnsaturatedZone:
         mock_uz_writer.write_all.return_value = {"main": config.get_path("unsatzone_main")}
 
         with patch(
-            "pyiwfm.io.unsaturated_zone_writer.UnsatZoneComponentWriter",
+            "pyiwfm.io.unsaturated_zone.writer.UnsatZoneComponentWriter",
             return_value=mock_uz_writer,
         ):
             writer._write_unsaturated_zone(result)
@@ -646,7 +646,7 @@ class TestIsoToIwfmDate:
     def test_converts_iso_date(self) -> None:
         """Converts ISO date string to IWFM MM/DD/YYYY_HH:MM format."""
         with patch(
-            "pyiwfm.io.timeseries_ascii.format_iwfm_timestamp",
+            "pyiwfm.io.timeseries.ascii.format_iwfm_timestamp",
             return_value="09/30/1990_24:00",
         ):
             result = _iso_to_iwfm_date("1990-10-01T00:00:00")
@@ -750,7 +750,7 @@ class TestWriteSimulationMain:
 
         with (
             patch(
-                "pyiwfm.io.simulation_writer.SimulationMainWriter",
+                "pyiwfm.io.simulation.writer.SimulationMainWriter",
                 return_value=mock_sim_writer,
             ),
             patch(
@@ -782,7 +782,7 @@ class TestWriteSimulationMain:
         mock_sim_writer.write_main.return_value = tmp_path / "sim.in"
 
         with patch(
-            "pyiwfm.io.simulation_writer.SimulationMainWriter",
+            "pyiwfm.io.simulation.writer.SimulationMainWriter",
             return_value=mock_sim_writer,
         ) as MockSimWriter:
             writer._write_simulation_main()
@@ -806,7 +806,7 @@ class TestWriteSimulationMain:
         mock_sim_writer.write_main.return_value = tmp_path / "sim.in"
 
         with patch(
-            "pyiwfm.io.simulation_writer.SimulationMainWriter",
+            "pyiwfm.io.simulation.writer.SimulationMainWriter",
             return_value=mock_sim_writer,
         ) as MockSimWriter:
             writer._write_simulation_main()
@@ -862,7 +862,7 @@ class TestWriteGroundwaterComponent:
         }
 
         with patch(
-            "pyiwfm.io.gw_writer.GWComponentWriter",
+            "pyiwfm.io.groundwater.writer.GWComponentWriter",
             return_value=mock_gw_writer,
         ):
             writer._write_groundwater(result)
@@ -883,7 +883,7 @@ class TestWriteGroundwaterComponent:
         result = ModelWriteResult()
 
         with patch(
-            "pyiwfm.io.gw_writer.GWComponentWriter",
+            "pyiwfm.io.groundwater.writer.GWComponentWriter",
             side_effect=RuntimeError("GW write failed"),
         ):
             writer._write_groundwater(result)
@@ -921,7 +921,7 @@ class TestWriteStreamsComponent:
         }
 
         with patch(
-            "pyiwfm.io.stream_writer.StreamComponentWriter",
+            "pyiwfm.io.streams.writer.StreamComponentWriter",
             return_value=mock_strm_writer,
         ):
             writer._write_streams(result)
@@ -941,7 +941,7 @@ class TestWriteStreamsComponent:
         result = ModelWriteResult()
 
         with patch(
-            "pyiwfm.io.stream_writer.StreamComponentWriter",
+            "pyiwfm.io.streams.writer.StreamComponentWriter",
             side_effect=RuntimeError("stream writer failed"),
         ):
             writer._write_streams(result)
@@ -978,7 +978,7 @@ class TestWriteRootZoneComponent:
         }
 
         with patch(
-            "pyiwfm.io.rootzone_writer.RootZoneComponentWriter",
+            "pyiwfm.io.rootzone.writer.RootZoneComponentWriter",
             return_value=mock_rz_writer,
         ):
             writer._write_rootzone(result)
@@ -997,7 +997,7 @@ class TestWriteRootZoneComponent:
         result = ModelWriteResult()
 
         with patch(
-            "pyiwfm.io.rootzone_writer.RootZoneComponentWriter",
+            "pyiwfm.io.rootzone.writer.RootZoneComponentWriter",
             side_effect=RuntimeError("rz writer failed"),
         ):
             writer._write_rootzone(result)
@@ -1148,7 +1148,7 @@ class TestIsoToIwfmDateAdditional:
     def test_handles_date_only_iso_string(self) -> None:
         """_iso_to_iwfm_date handles ISO date-only string (no time part)."""
         with patch(
-            "pyiwfm.io.timeseries_ascii.format_iwfm_timestamp",
+            "pyiwfm.io.timeseries.ascii.format_iwfm_timestamp",
             return_value="01/15/2020_24:00",
         ):
             result = _iso_to_iwfm_date("2020-01-15")
@@ -1157,7 +1157,7 @@ class TestIsoToIwfmDateAdditional:
     def test_handles_datetime_with_time(self) -> None:
         """_iso_to_iwfm_date handles ISO datetime with nonzero time."""
         with patch(
-            "pyiwfm.io.timeseries_ascii.format_iwfm_timestamp",
+            "pyiwfm.io.timeseries.ascii.format_iwfm_timestamp",
             return_value="03/15/2020_12:30",
         ):
             result = _iso_to_iwfm_date("2020-03-15T12:30:00")
@@ -1188,7 +1188,7 @@ class TestUnsaturatedZoneFallbacks:
         result = ModelWriteResult()
 
         with patch(
-            "pyiwfm.io.unsaturated_zone_writer.UnsatZoneComponentWriter",
+            "pyiwfm.io.unsaturated_zone.writer.UnsatZoneComponentWriter",
             side_effect=RuntimeError("uz writer broken"),
         ):
             writer._write_unsaturated_zone(result)

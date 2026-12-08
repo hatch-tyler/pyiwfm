@@ -13,16 +13,21 @@
  *   8. Hydrograph location markers (GW, stream, subsidence)
  *   9. Small watershed nodes + arcs
  *  10. Diversion arcs
- *  11. Cross-section line (when tool is active)
+ *  11. Transport: model domains, sources, particle paths (concentration
+ *      cells are drawn just above the mesh)
+ *  12. Cross-section line (when tool is active)
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useTimeline, lastAtOrBefore, toEpochs, formatModelTime } from './timeline';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import CircularProgress from '@mui/material/CircularProgress';
 import { Map } from 'react-map-gl/maplibre';
 import DeckGL from '@deck.gl/react';
-import { GeoJsonLayer, ScatterplotLayer, TextLayer, LineLayer } from '@deck.gl/layers';
+import {
+  GeoJsonLayer, ScatterplotLayer, TextLayer, LineLayer, PolygonLayer, PathLayer,
+} from '@deck.gl/layers';
 import { PathStyleExtension } from '@deck.gl/extensions';
 import type { PickingInfo, Layer } from '@deck.gl/core';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -41,11 +46,15 @@ import {
   fetchMeshNodes, fetchStreamNodeRating,
   fetchSubsidenceByElement, fetchSubsidenceTimes, fetchSubsidenceRange,
   fetchDrawdownByElement, fetchDrawdownRange,
+  fetchTransportSummary, fetchTransportConcentration, fetchTransportParticles,
+  fetchRootZoneParameterMap,
+  fetchRootZoneParameterOptions,
 } from '../../api/client';
 import type {
   HydrographLocation, HydrographData, WellInfo,
   BCNodeInfo, SmallWatershedData, SmallWatershed, SmallWatershedGWNode,
   DiversionArc, MeshNodeInfo, CrossSectionHeadData,
+  ConcentrationFrame, ConcentrationCell, ParticlePathsResponse, ParticlePath,
 } from '../../api/client';
 import {
   interpolateColor, interpolateDivergingColor,
@@ -55,6 +64,10 @@ import {
   WATERSHED_MARKER_COLOR, WATERSHED_SELECTED_COLOR,
   WATERSHED_GW_PERC_COLOR, WATERSHED_GW_BASEFLOW_COLOR,
   WATERSHED_DEST_COLOR,
+  CONCENTRATION_COLORS, interpolatePalette,
+  TRANSPORT_DOMAIN_COLOR, PARTICLE_DOMAIN_COLOR,
+  SOLUTE_SOURCE_COLOR, PARTICLE_SOURCE_COLOR, PARTICLE_PATH_COLOR,
+  RZ_QUANTITY_LABELS, formatValue,
   getBasemapStyle,
 } from './mapStyles';
 import { ResultsControls } from './ResultsControls';
@@ -70,12 +83,25 @@ import { DiversionPanel } from './DiversionPanel';
 import { WatershedDetailPanel } from './WatershedDetailPanel';
 import { useObservationOverlay } from '../Observations/ObservationOverlay';
 
+/** Root zone land uses in probing order */
+
+/** Log-scale floor for concentrations: this many decades below the maximum */
+const CONC_LOG_DECADES = 4;
+
 interface ViewState {
   longitude: number;
   latitude: number;
   zoom: number;
   pitch: number;
   bearing: number;
+}
+
+/** A particle's position at the map's current time */
+interface ParticleHead {
+  id: number;
+  position: [number, number];
+  time: string;
+  layer: number;
 }
 
 export function ResultsMapView() {
@@ -116,10 +142,46 @@ export function ResultsMapView() {
     setSelectedDiversionId, setDiversionDetail, setDiversionListOpen,
     addComparedLocationId,
     setMapColorProperty,
+    transportSummary, showTransportDomains, showTransportSources,
+    showConcentration, showParticlePaths,
+    concentrationTimeIndex, concentrationLayer, concentrationLogScale,
+    setTransportSummary, setConcentrationTimes,
+    concentrationTimes, concentrationUnit,
+    setHeadTimestep, setSubsidenceTimestep, setConcentrationTimeIndex, setParticleTimes,
+    rzParamQuantity, rzParamLandUse, rzParamIndex, rzParamOptions,
+    setRzParamOptions, setRzParamLandUse,
   } = useViewerStore();
 
   // Observation overlay data for hydrograph chart
   const observationData = useObservationOverlay();
+
+  // One time slider for every series: each shows its latest output at or
+  // before the shared time (concentrations: none before their first output).
+  const {
+    current: timelineNow,
+    headTimes: tlHeadTimes,
+    subsidenceTimes: tlSubsTimes,
+    concentrationTimes: tlConcTimes,
+  } = useTimeline();
+  const subsAnimating = isAnimating || isSubsidenceAnimating;
+  useEffect(() => {
+    const t = timelineNow;
+    if (t === null) return;
+    const st = useViewerStore.getState();
+    if (tlHeadTimes.length > 0) {
+      const i = Math.max(0, lastAtOrBefore(tlHeadTimes, t));
+      if (i !== st.headTimestep) setHeadTimestep(i);
+    }
+    if (tlSubsTimes.length > 0) {
+      const i = Math.max(0, lastAtOrBefore(tlSubsTimes, t));
+      if (i !== st.subsidenceTimestep) setSubsidenceTimestep(i);
+    }
+    if (tlConcTimes.length > 0) {
+      const i = lastAtOrBefore(tlConcTimes, t);
+      if (i !== st.concentrationTimeIndex) setConcentrationTimeIndex(i);
+    }
+  }, [timelineNow, tlHeadTimes, tlSubsTimes, tlConcTimes,
+      setHeadTimestep, setSubsidenceTimestep, setConcentrationTimeIndex]);
 
   // Local state
   const [geojson, setGeojson] = useState<GeoJSON.FeatureCollection | null>(null);
@@ -174,6 +236,17 @@ export function ResultsMapView() {
   const [diffMin, setDiffMin] = useState(0);
   const [diffMax, setDiffMax] = useState(0);
 
+  // Root zone parameter colouring (aligned to mesh GeoJSON features)
+  const [rzValues, setRzValues] = useState<number[] | null>(null);
+  const [rzMin, setRzMin] = useState(0);
+  const [rzMax, setRzMax] = useState(1);
+
+  // Transport overlay data
+  const [concFrame, setConcFrame] = useState<ConcentrationFrame | null>(null);
+  const [particleData, setParticleData] = useState<ParticlePathsResponse | null>(null);
+  const concCacheRef = useRef<Record<string, ConcentrationFrame>>({});
+  const CONC_CACHE_LIMIT = 40;
+
   // Head data cache for animation prefetching (keyed by "timestep:layer")
   type HeadCacheEntry = { values: number[]; min: number; max: number };
   const headCacheRef = useRef<Record<string, HeadCacheEntry>>({});
@@ -195,6 +268,9 @@ export function ResultsMapView() {
   const colorBySubsidence = mapColorProperty === 'subsidence';
   const colorByDrawdown = mapColorProperty === 'drawdown';
   const colorByDiff = headDiffMode;
+  const colorByRzParam = mapColorProperty === 'rootzone_param' && !headDiffMode;
+  const hasConcentrationOutput = !!transportSummary?.solute?.output?.exists;
+  const hasParticleOutput = !!transportSummary?.particle_tracking?.output?.exists;
 
   // Basemap style (string URL for vector, object for raster)
   const mapStyle = useMemo(
@@ -424,7 +500,7 @@ export function ResultsMapView() {
       setSubsidenceValues(cached.values);
       setSubsidenceMin(cached.min);
       setSubsidenceMax(cached.max);
-    } else if (isSubsidenceAnimating) {
+    } else if (subsAnimating) {
       const ts = subsidenceTimestep;
       const ly = subsidenceLayer;
       fetchSubsidenceByElement(ts, ly).then(data => {
@@ -465,7 +541,7 @@ export function ResultsMapView() {
     }
 
     // Prefetch next timestep when animating
-    if (isSubsidenceAnimating && subsidenceTimestep < (resultsInfo?.n_subsidence_timesteps ?? 0) - 1) {
+    if (subsAnimating && subsidenceTimestep < (resultsInfo?.n_subsidence_timesteps ?? 0) - 1) {
       const nextTs = subsidenceTimestep + 1;
       const nextKey = `${nextTs}:${subsidenceLayer}`;
       if (!subsCacheRef.current[nextKey]) {
@@ -489,7 +565,7 @@ export function ResultsMapView() {
         debounceRef.current = null;
       }
     };
-  }, [subsidenceTimestep, subsidenceLayer, hasSubsidenceSurface, colorBySubsidence, isSubsidenceAnimating, resultsInfo]);
+  }, [subsidenceTimestep, subsidenceLayer, hasSubsidenceSurface, colorBySubsidence, subsAnimating, resultsInfo]);
 
   // Fetch drawdown global range when drawdown mode activates or reference changes
   useEffect(() => {
@@ -585,7 +661,7 @@ export function ResultsMapView() {
 
   // Load property map when coloring by a non-head property
   useEffect(() => {
-    if (colorByHead || colorByDiff || colorBySubsidence || colorByDrawdown) {
+    if (colorByHead || colorByDiff || colorBySubsidence || colorByDrawdown || colorByRzParam) {
       setPropertyValues(null);
       setPropertyMeta(null);
       return;
@@ -611,7 +687,142 @@ export function ResultsMapView() {
       }
     };
     loadProperty();
-  }, [mapColorProperty, headLayer, colorByHead, colorByDiff, colorBySubsidence, colorByDrawdown]);
+  }, [mapColorProperty, headLayer, colorByHead, colorByDiff, colorBySubsidence, colorByDrawdown, colorByRzParam]);
+
+  // Transport summary (null when the model has no transport component)
+  useEffect(() => {
+    fetchTransportSummary()
+      .then(s => setTransportSummary(s.available ? s : null))
+      .catch(() => setTransportSummary(null));
+  }, [setTransportSummary]);
+
+  // Which root zone land uses have v4.x parameter data
+  useEffect(() => {
+    let cancelled = false;
+    fetchRootZoneParameterOptions()
+      .then((opts) => {
+        if (cancelled) return;
+        if (opts.land_uses.length === 0) {
+          setRzParamOptions(null);
+          return;
+        }
+        setRzParamOptions({ land_uses: opts.land_uses, categories: opts.categories });
+        const current = useViewerStore.getState().rzParamLandUse;
+        if (!opts.land_uses.includes(current)) setRzParamLandUse(opts.land_uses[0]);
+      })
+      .catch(() => { if (!cancelled) setRzParamOptions(null); });
+    return () => { cancelled = true; };
+  }, [setRzParamOptions, setRzParamLandUse]);
+
+  // Load root zone parameter values when colouring by them
+  useEffect(() => {
+    if (!colorByRzParam || !geojson) {
+      setRzValues(null);
+      return;
+    }
+    let cancelled = false;
+    fetchRootZoneParameterMap(rzParamQuantity, rzParamLandUse, rzParamIndex)
+      .then(resp => {
+        if (cancelled) return;
+        const byId: Record<number, number> = {};
+        resp.element_ids.forEach((eid, i) => {
+          const v = resp.values[i];
+          byId[eid] = v === null ? NaN : v;
+        });
+        const vals = geojson.features.map(f => {
+          const eid = (f.properties as Record<string, unknown>)?.element_id as number;
+          return byId[eid] ?? NaN;
+        });
+        setRzValues(vals);
+        setRzMin(resp.min ?? 0);
+        setRzMax(resp.max ?? 1);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        console.warn('Root zone parameter map:', err);
+        setRzValues(null);
+      });
+    return () => { cancelled = true; };
+  }, [colorByRzParam, geojson, rzParamQuantity, rzParamLandUse, rzParamIndex]);
+
+  // Load one concentration frame (time, layer) on demand, with a small cache
+  useEffect(() => {
+    if (!showConcentration || !hasConcentrationOutput) {
+      setConcFrame(null);
+      return;
+    }
+    // The output times arrive with the first frame. Until then fetch the
+    // first output only to learn them; the shared time slider then picks
+    // the frame (or none, before the first output).
+    const timesKnown = concentrationTimes.length > 0;
+    if (timesKnown && concentrationTimeIndex < 0) {
+      setConcFrame(null);
+      return;
+    }
+    const fetchIndex = timesKnown ? concentrationTimeIndex : 0;
+    const key = `${fetchIndex}:${concentrationLayer}`;
+    const cached = concCacheRef.current[key];
+    if (cached && timesKnown) {
+      setConcFrame(cached);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchTransportConcentration(fetchIndex, concentrationLayer)
+        .then(frame => {
+          const cache = concCacheRef.current;
+          const keys = Object.keys(cache);
+          if (keys.length >= CONC_CACHE_LIMIT) delete cache[keys[0]];
+          cache[key] = frame;
+          if (cancelled) return;
+          if (timesKnown) setConcFrame(frame);
+          setConcentrationTimes(frame.times, frame.n_layers);
+        })
+        .catch(err => {
+          if (!cancelled) {
+            console.warn('Concentration fetch:', err);
+            setConcFrame(null);
+          }
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [showConcentration, hasConcentrationOutput, concentrationTimeIndex, concentrationLayer,
+      concentrationTimes.length, setConcentrationTimes]);
+
+  // Load particle paths once when first shown
+  useEffect(() => {
+    if (!showParticlePaths || !hasParticleOutput || particleData) return;
+    fetchTransportParticles()
+      .then((data) => {
+        setParticleData(data);
+        setParticleTimes(data.times);
+      })
+      .catch(err => console.warn('Particle paths fetch:', err));
+  }, [showParticlePaths, hasParticleOutput, particleData, setParticleTimes]);
+
+  // Particle paths up to the shared time, and where each particle is then
+  const particleEpochs = useMemo(
+    () => (particleData ? particleData.particles.map((p) => toEpochs(p.times)) : []),
+    [particleData],
+  );
+  const particlesNow = useMemo(() => {
+    if (!particleData) return { paths: [] as ParticlePath[], heads: [] as ParticleHead[] };
+    const t = timelineNow;
+    const paths: ParticlePath[] = [];
+    const heads: ParticleHead[] = [];
+    particleData.particles.forEach((p, k) => {
+      const n = t === null ? p.path.length : lastAtOrBefore(particleEpochs[k], t) + 1;
+      if (n <= 0) return;
+      if (n >= 2) {
+        paths.push(n === p.path.length ? p : { ...p, path: p.path.slice(0, n), times: p.times.slice(0, n) });
+      }
+      heads.push({ id: p.id, position: p.path[n - 1], time: p.times[n - 1], layer: p.layers[n - 1] });
+    });
+    return { paths, heads };
+  }, [particleData, particleEpochs, timelineNow]);
 
   // Load head difference data
   useEffect(() => {
@@ -772,10 +983,15 @@ export function ResultsMapView() {
     // Determine which color values/range to use
     const useSubsColor = colorBySubsidence && subsidenceValues !== null;
     const useDrawdownColor = colorByDrawdown && drawdownValues !== null;
-    const usePropertyColor = !colorByHead && !colorByDiff && !useSubsColor && !useDrawdownColor && propertyValues !== null;
+    const useRzColor = colorByRzParam && rzValues !== null;
+    const usePropertyColor = !colorByHead && !colorByDiff && !useSubsColor && !useDrawdownColor && !colorByRzParam && propertyValues !== null;
     const useDiffColor = colorByDiff && diffValues !== null;
     const activeValues = useDiffColor
       ? (diffValues as number[])
+      : useRzColor
+        ? rzValues
+      : colorByRzParam
+        ? null
       : useDrawdownColor
         ? drawdownValues
         : useSubsColor
@@ -786,11 +1002,13 @@ export function ResultsMapView() {
     // Use global range when available (fixed scale across animation);
     // fall back to per-frame range.
     const activeMin = useDiffColor ? diffMin
+      : useRzColor ? rzMin
       : useDrawdownColor ? (drawdownGlobalMin ?? drawdownMin)
       : useSubsColor ? (subsidenceGlobalMin ?? subsidenceMin)
       : usePropertyColor ? propertyMin
       : (headGlobalMin ?? headMin);
     const activeMax = useDiffColor ? diffMax
+      : useRzColor ? rzMax
       : useDrawdownColor ? (drawdownGlobalMax ?? drawdownMax)
       : useSubsColor ? (subsidenceGlobalMax ?? subsidenceMax)
       : usePropertyColor ? propertyMax
@@ -865,12 +1083,13 @@ export function ResultsMapView() {
             const elemId = (props?.element_id as number) ?? 0;
             const idx = elemIdToIdx[elemId] ?? -1;
             const val = idx >= 0 && idx < activeValues.length ? activeValues[idx] : null;
-            const label = useDiffColor ? 'Head Diff' : useSubsColor ? 'Subsidence' : colorByHead ? 'Head' : (propertyMeta?.name ?? mapColorProperty);
-            const units = useDiffColor ? 'ft' : useSubsColor ? 'ft' : colorByHead ? 'ft' : (propertyMeta?.units ?? '');
+            const label = useDiffColor ? 'Head Diff' : useSubsColor ? 'Subsidence' : useRzColor ? (RZ_QUANTITY_LABELS[rzParamQuantity] ?? rzParamQuantity) : colorByHead ? 'Head' : (propertyMeta?.name ?? mapColorProperty);
+            const units = useDiffColor ? 'ft' : useSubsColor ? 'ft' : useRzColor ? '' : colorByHead ? 'ft' : (propertyMeta?.units ?? '');
+            const valText = useRzColor ? formatValue(val as number) : (val as number)?.toFixed(1);
             setTooltip({
               x: info.x ?? 0,
               y: info.y ?? 0,
-              text: `Element ${elemId}${val !== null && !isNaN(val as number) ? ` | ${label}: ${(val as number).toFixed(1)} ${units}` : ''}`,
+              text: `Element ${elemId}${val !== null && !isNaN(val as number) ? ` | ${label}: ${valText} ${units}` : ''}`,
             });
           } else {
             setTooltip(null);
@@ -886,6 +1105,43 @@ export function ResultsMapView() {
         },
         updateTriggers: {
           getFillColor: [activeValues, activeMin, activeMax, isLogScale, useDiffColor, diffAbsMax, useSubsColor, subsAbsMax],
+        },
+      }));
+    }
+
+    // 1b. Transport concentration cells (non-zero cells of one layer/time)
+    if (showConcentration && concFrame && concFrame.cells.length > 0) {
+      const cMax = concFrame.max_value > 0 ? concFrame.max_value : 1;
+      const logMax = Math.log10(cMax);
+      const logMin = logMax - CONC_LOG_DECADES;
+      const frameLayer = concFrame.layer;
+      result.push(new PolygonLayer<ConcentrationCell>({
+        id: 'transport-concentration',
+        data: concFrame.cells,
+        getPolygon: (d) => d.polygon,
+        filled: true,
+        stroked: false,
+        getFillColor: (d) => {
+          const t = concentrationLogScale
+            ? (Math.log10(Math.max(d.value, 10 ** logMin)) - logMin) / (logMax - logMin)
+            : d.value / cMax;
+          return interpolatePalette(CONCENTRATION_COLORS, t, 210);
+        },
+        pickable: true,
+        onHover: (info: PickingInfo<ConcentrationCell>) => {
+          if (info.object) {
+            const c = info.object;
+            setTooltip({
+              x: info.x ?? 0,
+              y: info.y ?? 0,
+              text: `Concentration ${formatValue(c.value)} | cell (${c.ix}, ${c.iy}) | layer ${frameLayer}`,
+            });
+          } else {
+            setTooltip(null);
+          }
+        },
+        updateTriggers: {
+          getFillColor: [concentrationLogScale, cMax],
         },
       }));
     }
@@ -1350,7 +1606,123 @@ export function ResultsMapView() {
       }
     }
 
-    // 11. Cross-section line (when tool is active)
+    // 11. Transport domains, particle paths and sources
+    if (transportSummary) {
+      const sol = transportSummary.solute;
+      const pt = transportSummary.particle_tracking;
+      type Domain = { ring: [number, number][]; kind: 'solute' | 'particle' };
+      if (showTransportDomains) {
+        const domains: Domain[] = [];
+        if (sol?.domain) domains.push({ ring: sol.domain, kind: 'solute' });
+        if (pt?.domain) domains.push({ ring: pt.domain, kind: 'particle' });
+        if (domains.length > 0) {
+          result.push(new PolygonLayer<Domain>({
+            id: 'transport-domains',
+            data: domains,
+            getPolygon: (d) => d.ring,
+            filled: false,
+            stroked: true,
+            getLineColor: (d) => d.kind === 'solute' ? TRANSPORT_DOMAIN_COLOR : PARTICLE_DOMAIN_COLOR,
+            lineWidthMinPixels: 2,
+            pickable: false,
+          }));
+        }
+      }
+      if (showParticlePaths && particleData && particleData.particles.length > 0) {
+        result.push(new PathLayer<ParticlePath>({
+          id: 'particle-paths',
+          data: particlesNow.paths,
+          getPath: (d) => d.path,
+          getColor: PARTICLE_PATH_COLOR,
+          getWidth: 2,
+          widthUnits: 'pixels',
+          widthMinPixels: 1.5,
+          pickable: true,
+          onHover: (info: PickingInfo<ParticlePath>) => {
+            if (info.object) {
+              const p = info.object;
+              const t0 = p.times[0] ?? '';
+              const t1 = p.times[p.times.length - 1] ?? '';
+              setTooltip({
+                x: info.x ?? 0,
+                y: info.y ?? 0,
+                text: `Particle ${p.id} | ${p.path.length} points | ${t0} -> ${t1}`,
+              });
+            } else {
+              setTooltip(null);
+            }
+          },
+        }));
+      }
+      if (showParticlePaths && particlesNow.heads.length > 0) {
+        result.push(new ScatterplotLayer<ParticleHead>({
+          id: 'particle-positions',
+          data: particlesNow.heads,
+          getPosition: (d) => d.position,
+          getRadius: 4,
+          radiusUnits: 'pixels',
+          getFillColor: PARTICLE_PATH_COLOR,
+          getLineColor: [255, 255, 255, 220],
+          stroked: true,
+          lineWidthMinPixels: 1,
+          pickable: true,
+          onHover: (info: PickingInfo<ParticleHead>) => {
+            if (info.object) {
+              const h = info.object;
+              setTooltip({
+                x: info.x ?? 0,
+                y: info.y ?? 0,
+                text: `Particle ${h.id} | layer ${h.layer} | ${formatModelTime(h.time)}`,
+              });
+            } else {
+              setTooltip(null);
+            }
+          },
+        }));
+      }
+      if (showTransportSources) {
+        type SrcPoint = { position: [number, number]; kind: 'solute' | 'particle'; text: string };
+        const pts: SrcPoint[] = [];
+        for (const src of sol?.sources ?? []) {
+          pts.push({
+            position: src.position,
+            kind: 'solute',
+            text: `Solute source | C = ${formatValue(src.concentration)} | Q = ${formatValue(src.flow_rate)} | z = ${formatValue(src.z)} | ${src.start} -> ${src.end}`,
+          });
+        }
+        for (const src of pt?.sources ?? []) {
+          pts.push({
+            position: src.position,
+            kind: 'particle',
+            text: `Particle source | z = ${formatValue(src.z)} | ${src.start} -> ${src.end}`,
+          });
+        }
+        if (pts.length > 0) {
+          result.push(new ScatterplotLayer<SrcPoint>({
+            id: 'transport-sources',
+            data: pts,
+            getPosition: (d) => d.position,
+            getRadius: 300,
+            getFillColor: (d) => d.kind === 'solute' ? SOLUTE_SOURCE_COLOR : PARTICLE_SOURCE_COLOR,
+            getLineColor: [255, 255, 255, 230],
+            lineWidthMinPixels: 1,
+            stroked: true,
+            pickable: true,
+            radiusMinPixels: 3,
+            radiusMaxPixels: 8,
+            onHover: (info: PickingInfo<SrcPoint>) => {
+              if (info.object) {
+                setTooltip({ x: info.x ?? 0, y: info.y ?? 0, text: info.object.text });
+              } else {
+                setTooltip(null);
+              }
+            },
+          }));
+        }
+      }
+    }
+
+    // 12. Cross-section line (when tool is active)
     if (crossSectionMode && crossSectionPoints.length > 0) {
       const lineData = crossSectionPoints.length >= 2
         ? [{ sourcePosition: [crossSectionPoints[0].lng, crossSectionPoints[0].lat],
@@ -1392,6 +1764,8 @@ export function ResultsMapView() {
     colorByHead, colorByDiff, colorByDrawdown, mapColorProperty,
     diffValues, diffMin, diffMax,
     drawdownValues, drawdownMin, drawdownMax, drawdownGlobalMin, drawdownGlobalMax,
+    colorBySubsidence, subsidenceValues, subsidenceMin, subsidenceMax,
+    subsidenceGlobalMin, subsidenceGlobalMax,
     subregionGeoJSON, showSubregions,
     streamGeoJSON, showStreamsOnMap,
     wellData, showWells,
@@ -1406,11 +1780,19 @@ export function ResultsMapView() {
     handleReachClick,
     compareMode, comparedLocationIds, addComparedLocationId,
     crossSectionMode, crossSectionPoints,
+    colorByRzParam, rzValues, rzMin, rzMax, rzParamQuantity,
+    showConcentration, concFrame, concentrationLogScale,
+    transportSummary, showTransportDomains, showTransportSources,
+    showParticlePaths, particleData, particlesNow,
   ]);
 
   // Legend props
+  const rzCategories = rzParamOptions?.categories[rzParamLandUse] ?? [];
+  const rzCategory = rzCategories[rzParamIndex];
   const legendLabel = colorByDiff
     ? 'Head Difference (ft)'
+    : colorByRzParam
+      ? `${RZ_QUANTITY_LABELS[rzParamQuantity] ?? rzParamQuantity}: ${rzParamLandUse}${rzCategory ? ` ${rzCategory}` : ''}`
     : colorByDrawdown
       ? 'Drawdown (ft)'
       : colorBySubsidence
@@ -1426,6 +1808,7 @@ export function ResultsMapView() {
     : colorBySubsidence ? -(subsidenceGlobalMin != null && subsidenceGlobalMax != null
         ? Math.max(Math.abs(subsidenceGlobalMin), Math.abs(subsidenceGlobalMax))
         : Math.max(Math.abs(subsidenceMin), Math.abs(subsidenceMax)))
+    : colorByRzParam ? rzMin
     : colorByHead ? (headGlobalMin ?? headMin)
     : propertyMin;
   const legendMax = colorByDiff ? Math.max(Math.abs(diffMin), Math.abs(diffMax))
@@ -1433,10 +1816,16 @@ export function ResultsMapView() {
     : colorBySubsidence ? (subsidenceGlobalMin != null && subsidenceGlobalMax != null
         ? Math.max(Math.abs(subsidenceGlobalMin), Math.abs(subsidenceGlobalMax))
         : Math.max(Math.abs(subsidenceMin), Math.abs(subsidenceMax)))
+    : colorByRzParam ? rzMax
     : colorByHead ? (headGlobalMax ?? headMax)
     : propertyMax;
-  const showLegend = colorByDiff ? !!diffValues : colorByDrawdown ? !!drawdownValues : colorBySubsidence ? !!subsidenceValues : colorByHead ? !!headValues : !!propertyValues;
+  const showLegend = colorByDiff ? !!diffValues : colorByRzParam ? !!rzValues : colorByDrawdown ? !!drawdownValues : colorBySubsidence ? !!subsidenceValues : colorByHead ? !!headValues : !!propertyValues;
   const isDivergingLegend = colorByDiff || colorBySubsidence || colorByDrawdown;
+
+  // Concentration legend (colour scale fixed per layer by max_value)
+  const concMax = concFrame && concFrame.max_value > 0 ? concFrame.max_value : 1;
+  const concMin = concentrationLogScale ? concMax / 10 ** CONC_LOG_DECADES : 0;
+  const concMid = concentrationLogScale ? Math.sqrt(concMin * concMax) : concMax / 2;
 
   if (loading) {
     return (
@@ -1519,6 +1908,18 @@ export function ResultsMapView() {
               max={legendMax}
               label={legendLabel}
               diverging={isDivergingLegend}
+              format={colorByRzParam ? formatValue : undefined}
+            />
+          )}
+          {showConcentration && concFrame && (
+            <ColorLegend
+              min={concMin}
+              max={concMax}
+              midValue={concMid}
+              label={`Concentration${concentrationUnit ? ` (${concentrationUnit})` : ''}, layer ${concFrame.layer}${concentrationLogScale ? ' (log)' : ''}: ${formatModelTime(concFrame.time)}${concFrame.truncated ? ' (truncated)' : ''}`}
+              palette={CONCENTRATION_COLORS}
+              format={formatValue}
+              bottom={showLegend ? 104 : 24}
             />
           )}
         </Box>

@@ -8,7 +8,7 @@ import Typography from '@mui/material/Typography';
 import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { BudgetData } from '../../api/client';
 
 interface BudgetChartProps {

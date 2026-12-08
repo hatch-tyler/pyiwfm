@@ -259,11 +259,15 @@ class TestSaveModelToPreProcessor:
 # =========================================================================
 
 from pyiwfm.core.exceptions import FileFormatError  # noqa: E402
-from pyiwfm.io.preprocessor import (  # noqa: E402
-    _is_comment_line,
+from pyiwfm.io.ascii.reader import (  # noqa: E402
+    is_comment_line as _is_comment_line,
+)
+from pyiwfm.io.ascii.reader import (  # noqa: E402
+    strip_inline_comment as _strip_comment,
+)
+from pyiwfm.io.preprocessor.reader import (  # noqa: E402
     _make_relative_path,
     _resolve_path,
-    _strip_comment,
     _write_subregions_file,
 )
 
@@ -517,7 +521,7 @@ class TestReadSubregionsFileExtended:
 abc                                      / NSUBREGION
 """
         )
-        with pytest.raises(FileFormatError, match="Invalid NSUBREGION"):
+        with pytest.raises(FileFormatError, match="NSUBREGION"):
             read_subregions_file(sr_file)
 
     def test_missing_nsubregion(self, tmp_path: Path) -> None:
@@ -528,7 +532,7 @@ abc                                      / NSUBREGION
 C  Nothing else
 """
         )
-        with pytest.raises(FileFormatError, match="Could not find NSUBREGION"):
+        with pytest.raises(FileFormatError, match="Required keyword 'NSUBREGION' not found"):
             read_subregions_file(sr_file)
 
     def test_invalid_subregion_data(self, tmp_path: Path) -> None:
@@ -541,7 +545,7 @@ abc  Bad Region
 2    Good Region
 """
         )
-        with pytest.raises(FileFormatError, match="Invalid subregion data"):
+        with pytest.raises(FileFormatError, match="subregion"):
             read_subregions_file(sr_file)
 
     def test_subregion_without_name(self, tmp_path: Path) -> None:

@@ -328,12 +328,12 @@ class TestGWComponentWriterWriteMain:
         return model
 
     def test_write_main_creates_file(self, tmp_path: Path) -> None:
-        """write_main() creates the GW main file using template."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        """write_main() writes the IWFM layout itself (no template), also for
+        a model built in Python."""
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = self._make_mock_gw_model()
         mock_engine = MagicMock()
-        mock_engine.render_template.return_value = "C  GW MAIN HEADER\n"
 
         config = GWWriterConfig(output_dir=tmp_path)
         writer = GWComponentWriter(model, config, template_engine=mock_engine)
@@ -341,14 +341,17 @@ class TestGWComponentWriterWriteMain:
 
         assert path.exists()
         content = path.read_text()
-        assert "GW MAIN HEADER" in content
-        mock_engine.render_template.assert_called_once()
+        assert "GROUNDWATER COMPONENT MAIN DATA FILE" in content
+        assert "#4.0" in content
+        mock_engine.render_template.assert_not_called()
 
     def test_write_main_with_aquifer_params(self, tmp_path: Path) -> None:
         """write_main() includes aquifer parameter data when present."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         params = MagicMock()
+
+        params.aquitard_kv = None  # unset, as in AquiferParameters
         params.kh = np.array([[5.0, 3.0], [4.0, 2.0], [3.5, 1.5]])
         params.kv = np.array([[0.5, 0.3], [0.4, 0.2], [0.35, 0.15]])
         params.specific_storage = np.array([[1e-5, 1e-6], [2e-5, 2e-6], [3e-5, 3e-6]])
@@ -367,7 +370,7 @@ class TestGWComponentWriterWriteMain:
 
     def test_write_main_with_kh_anomalies(self, tmp_path: Path) -> None:
         """write_main() includes Kh anomaly section when present (lines 348-357)."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = self._make_mock_gw_model(
             kh_anomalies=["1  2  0.5", "3  4  1.2"],
@@ -385,7 +388,7 @@ class TestGWComponentWriterWriteMain:
 
     def test_write_main_with_return_flow_destinations(self, tmp_path: Path) -> None:
         """write_main() includes return flow destinations when present (lines 358-373)."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = self._make_mock_gw_model(
             return_flow_destinations={1: (0, 5), 3: (1, 10)},
@@ -403,7 +406,7 @@ class TestGWComponentWriterWriteMain:
 
     def test_write_main_with_heads(self, tmp_path: Path) -> None:
         """write_main() writes initial heads from model data."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         heads = np.array([[100.0, 80.0], [95.0, 75.0], [90.0, 70.0]])
         model = self._make_mock_gw_model(heads=heads)
@@ -424,7 +427,7 @@ class TestGWComponentWriterWriteBcMain:
 
     def test_write_bc_main_creates_file(self, tmp_path: Path) -> None:
         """write_bc_main() creates the BC main file using template."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         bc1 = SimpleNamespace(bc_type="specified_head", nodes=[1, 2], layer=1)
@@ -461,7 +464,7 @@ class TestGWComponentWriterWritePumpMain:
 
     def test_write_pump_main_with_elem_pumping(self, tmp_path: Path) -> None:
         """write_pump_main() creates pumping main file with element pumping flag."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         gw = MagicMock()
@@ -487,7 +490,7 @@ class TestGWComponentWriterWritePumpMain:
 
     def test_write_pump_main_with_wells_only(self, tmp_path: Path) -> None:
         """write_pump_main() sets well_spec_file for wells-only."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         gw = MagicMock()
@@ -515,7 +518,7 @@ class TestGWComponentWriterWriteTileDrains:
 
     def test_write_tile_drains_creates_file(self, tmp_path: Path) -> None:
         """write_tile_drains() creates tile drain file using template."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         drain = SimpleNamespace(
@@ -554,7 +557,7 @@ class TestGWComponentWriterWriteTileDrains:
 
     def test_write_tile_drains_with_factor_scaling(self, tmp_path: Path) -> None:
         """write_tile_drains() divides by factor to recover raw values."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         drain = SimpleNamespace(
@@ -597,27 +600,45 @@ class TestGWComponentWriterWriteSubsidence:
     """Tests for GWComponentWriter.write_subsidence() (lines 605-806)."""
 
     def test_write_subsidence_creates_file(self, tmp_path: Path) -> None:
-        """write_subsidence() creates subsidence file using template."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        """Per-layer Subsidence records are grouped by node into IWFM v4.0 rows."""
+        from pyiwfm.components.groundwater import Subsidence
+        from pyiwfm.io.groundwater.subsidence import read_gw_subsidence
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         gw = MagicMock()
-        gw.subsidence = [MagicMock(), MagicMock()]
+        gw.subsidence_config = None
+        gw.node_subsidence = []
+        gw.subsidence = [
+            Subsidence(
+                element=1,
+                layer=2,
+                elastic_storage=2e-6,
+                inelastic_storage=2e-5,
+                preconsolidation_head=40.0,
+                interbed_thick=8.0,
+            ),
+            Subsidence(
+                element=1,
+                layer=1,
+                elastic_storage=1e-6,
+                inelastic_storage=1e-5,
+                preconsolidation_head=50.0,
+                interbed_thick=10.0,
+            ),
+        ]
         model.groundwater = gw
-        model.stratigraphy = MagicMock()
-        model.stratigraphy.n_layers = 2
-        model.n_nodes = 5
-
-        mock_engine = MagicMock()
-        mock_engine.render_template.return_value = "C SUBSIDENCE\n"
 
         config = GWWriterConfig(output_dir=tmp_path)
-        writer = GWComponentWriter(model, config, template_engine=mock_engine)
-        path = writer.write_subsidence()
+        path = GWComponentWriter(model, config).write_subsidence()
 
-        assert path.exists()
-        call_kwargs = mock_engine.render_template.call_args[1]
-        assert call_kwargs["n_subsidence"] == 2
+        back = read_gw_subsidence(path, n_nodes=1, n_layers=2)
+        assert back.version == "4.0"
+        node = back.node_params[0]
+        assert node.node_id == 1
+        assert node.elastic_sc == [1e-6, 2e-6]
+        assert node.precompact_head == [50.0, 40.0]
+        assert node.interbed_thick == [10.0, 8.0]
 
 
 class TestGWComponentWriterWriteAll:
@@ -625,7 +646,7 @@ class TestGWComponentWriterWriteAll:
 
     def test_write_all_with_all_components(self, tmp_path: Path) -> None:
         """write_all() writes all sub-files when all components are present."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         gw = MagicMock()
@@ -669,7 +690,7 @@ class TestGWComponentWriterWriteAll:
 
     def test_write_all_skips_absent_components(self, tmp_path: Path) -> None:
         """write_all() skips BC/pump/tile/subsidence when not present."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         gw = MagicMock()
@@ -700,7 +721,7 @@ class TestGWComponentWriterWriteAll:
 
     def test_write_all_write_defaults_false_no_gw(self, tmp_path: Path) -> None:
         """write_all(write_defaults=False) returns empty if gw is None."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         model.groundwater = None
@@ -723,7 +744,7 @@ class TestGWComponentWriterSpecBCFiles:
 
     def test_write_spec_head_bc(self, tmp_path: Path) -> None:
         """write_spec_head_bc() creates specified head BC file."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         bc = SimpleNamespace(
@@ -755,7 +776,7 @@ class TestGWComponentWriterSpecBCFiles:
 
     def test_write_spec_flow_bc(self, tmp_path: Path) -> None:
         """write_spec_flow_bc() creates specified flow BC file."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         bc = SimpleNamespace(
@@ -791,7 +812,7 @@ class TestGWComponentWriterHydrographAndFaceFlow:
 
     def test_write_hydrograph_specs_delegates_to_write_main(self, tmp_path: Path) -> None:
         """write_hydrograph_specs() delegates to write_main()."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         model.groundwater = MagicMock()
@@ -813,7 +834,7 @@ class TestGWComponentWriterHydrographAndFaceFlow:
 
     def test_write_face_flow_specs_delegates_to_write_main(self, tmp_path: Path) -> None:
         """write_face_flow_specs() delegates to write_main()."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         model.groundwater = MagicMock()
@@ -839,7 +860,7 @@ class TestGWComponentWriterConvenience:
 
     def test_write_gw_component_default_config(self, tmp_path: Path) -> None:
         """write_gw_component() creates default config when none provided."""
-        from pyiwfm.io.gw_writer import write_gw_component
+        from pyiwfm.io.groundwater.writer import write_gw_component
 
         model = MagicMock()
         model.groundwater = None
@@ -851,7 +872,7 @@ class TestGWComponentWriterConvenience:
         mock_writer.write_all.return_value = {"main": tmp_path / "GW" / "GW_MAIN.dat"}
 
         with patch(
-            "pyiwfm.io.gw_writer.GWComponentWriter",
+            "pyiwfm.io.groundwater.writer.GWComponentWriter",
             return_value=mock_writer,
         ):
             results = write_gw_component(model, tmp_path)
@@ -861,7 +882,7 @@ class TestGWComponentWriterConvenience:
 
     def test_write_gw_component_with_config(self, tmp_path: Path) -> None:
         """write_gw_component() uses provided config."""
-        from pyiwfm.io.gw_writer import GWWriterConfig, write_gw_component
+        from pyiwfm.io.groundwater.writer import GWWriterConfig, write_gw_component
 
         model = MagicMock()
         model.groundwater = None
@@ -875,7 +896,7 @@ class TestGWComponentWriterConvenience:
         mock_writer.write_all.return_value = {"main": tmp_path / "GW" / "GW_MAIN.dat"}
 
         with patch(
-            "pyiwfm.io.gw_writer.GWComponentWriter",
+            "pyiwfm.io.groundwater.writer.GWComponentWriter",
             return_value=mock_writer,
         ):
             results = write_gw_component(model, tmp_path, config=config)
@@ -889,7 +910,7 @@ class TestGWComponentWriterTsPumping:
 
     def test_write_ts_pumping_creates_file(self, tmp_path: Path) -> None:
         """write_ts_pumping() creates pumping time series file."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         gw = MagicMock()
@@ -908,7 +929,7 @@ class TestGWComponentWriterTsPumping:
         config = GWWriterConfig(output_dir=tmp_path)
 
         with patch(
-            "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+            "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
             return_value=mock_ts_writer,
         ):
             writer = GWComponentWriter(model, config, template_engine=mock_engine)
@@ -923,35 +944,35 @@ class TestGWWriterConfigProperties:
 
     def test_gw_dir_property(self, tmp_path: Path) -> None:
         """gw_dir returns output_dir / gw_subdir."""
-        from pyiwfm.io.gw_writer import GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWWriterConfig
 
         config = GWWriterConfig(output_dir=tmp_path, gw_subdir="Groundwater")
         assert config.gw_dir == tmp_path / "Groundwater"
 
     def test_main_path_property(self, tmp_path: Path) -> None:
         """main_path returns gw_dir / main_file."""
-        from pyiwfm.io.gw_writer import GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWWriterConfig
 
         config = GWWriterConfig(output_dir=tmp_path, main_file="Custom_GW.dat")
         assert config.main_path == tmp_path / "GW" / "Custom_GW.dat"
 
     def test_bc_main_path_property(self, tmp_path: Path) -> None:
         """bc_main_path returns gw_dir / bc_main_file."""
-        from pyiwfm.io.gw_writer import GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWWriterConfig
 
         config = GWWriterConfig(output_dir=tmp_path, bc_main_file="MyBC.dat")
         assert config.bc_main_path == tmp_path / "GW" / "MyBC.dat"
 
     def test_pump_main_path_property(self, tmp_path: Path) -> None:
         """pump_main_path returns gw_dir / pump_main_file."""
-        from pyiwfm.io.gw_writer import GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWWriterConfig
 
         config = GWWriterConfig(output_dir=tmp_path, pump_main_file="MyPump.dat")
         assert config.pump_main_path == tmp_path / "GW" / "MyPump.dat"
 
     def test_format_property(self, tmp_path: Path) -> None:
         """format property returns 'iwfm_groundwater'."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         model.groundwater = None
@@ -966,7 +987,7 @@ class TestGWWriterConfigProperties:
 
     def test_write_method_delegates_to_write_all(self, tmp_path: Path) -> None:
         """write() delegates to write_all()."""
-        from pyiwfm.io.gw_writer import GWComponentWriter, GWWriterConfig
+        from pyiwfm.io.groundwater.writer import GWComponentWriter, GWWriterConfig
 
         model = MagicMock()
         model.groundwater = None

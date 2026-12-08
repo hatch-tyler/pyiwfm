@@ -33,6 +33,7 @@ import {
   fetchHotspotContext,
   fetchElementBudget,
   fetchStreamNodeBudget,
+  fetchSupplyAdjustmentDiagnostics,
 } from '../../api/client';
 import type {
   DiagnosticsSummary,
@@ -42,6 +43,7 @@ import type {
   HotspotContext,
   ElementBudgetData,
   StreamNodeBudgetData,
+  SupplyAdjustmentResponse,
 } from '../../api/client';
 import { ConvergenceChart } from './ConvergenceChart';
 import { HotspotsTable } from './HotspotsTable';
@@ -94,6 +96,78 @@ function SummaryCards({ summary }: { summary: DiagnosticsSummary }) {
         </Grid>
       ))}
     </Grid>
+  );
+}
+
+// ---- Supply adjustment (IWFM fork MXITERSP warnings) ----
+
+function SupplyAdjustmentSection({ data }: { data: SupplyAdjustmentResponse }) {
+  const [expanded, setExpanded] = useState(false);
+  const n = data.limits.length;
+  if (n === 0 && !data.diversions_held) return null;
+
+  const totalShortage = data.limits.reduce((acc, r) => acc + (r.shortage_total ?? 0), 0);
+  const hasShortageTotals = data.limits.some((r) => r.shortage_total !== null);
+
+  return (
+    <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Box>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            Supply adjustment
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {n > 0
+              ? `${n} time step${n !== 1 ? 's' : ''} stopped at MXITERSP with demand unmet`
+                + (hasShortageTotals ? ` (total shortage ${totalShortage.toLocaleString(undefined, { maximumFractionDigits: 2 })})` : '')
+              : 'No time steps stopped at MXITERSP with demand unmet'}
+          </Typography>
+        </Box>
+        {n > 0 && (
+          <IconButton size="small" onClick={() => setExpanded(!expanded)}>
+            {expanded ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+          </IconButton>
+        )}
+      </Box>
+      {data.diversions_held && (
+        <Alert severity="info" sx={{ mt: 1 }}>
+          Diversions short of stream flow were held at their deliveries
+          (KOPTDV 110/111, IWFM fork).
+        </Alert>
+      )}
+      {n > 0 && (
+        <Collapse in={expanded}>
+          <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 320, mt: 1 }}>
+            <Table size="small" stickyHeader>
+              <TableHead>
+                <TableRow>
+                  <TableCell width={70}>Step</TableCell>
+                  <TableCell>Date</TableCell>
+                  <TableCell align="right">Max iterations</TableCell>
+                  <TableCell align="right">Shortage locations</TableCell>
+                  <TableCell align="right">Shortage total</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {data.limits.map((r) => (
+                  <TableRow key={`${r.timestep}-${r.date}`} hover title={r.text}>
+                    <TableCell>{r.timestep}</TableCell>
+                    <TableCell>{r.date}</TableCell>
+                    <TableCell align="right">{r.max_iterations ?? '-'}</TableCell>
+                    <TableCell align="right">{r.shortage_locations ?? '-'}</TableCell>
+                    <TableCell align="right">
+                      {r.shortage_total !== null
+                        ? r.shortage_total.toLocaleString(undefined, { maximumFractionDigits: 3 })
+                        : '-'}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Collapse>
+      )}
+    </Paper>
   );
 }
 
@@ -231,6 +305,13 @@ export function DiagnosticsView() {
   const [selectedElementId, setSelectedElementId] = useState<number | null>(null);
   const [budgetData, setBudgetData] = useState<ElementBudgetData | StreamNodeBudgetData | null>(null);
   const [budgetLoading, setBudgetLoading] = useState(false);
+  const [supplyAdjustment, setSupplyAdjustment] = useState<SupplyAdjustmentResponse | null>(null);
+
+  useEffect(() => {
+    fetchSupplyAdjustmentDiagnostics()
+      .then(setSupplyAdjustment)
+      .catch(() => setSupplyAdjustment(null)); // optional section
+  }, []);
 
   useEffect(() => {
     Promise.all([
@@ -344,7 +425,7 @@ export function DiagnosticsView() {
     : undefined;
 
   return (
-    <Box sx={{ p: 3, overflowY: 'auto', height: '100%' }}>
+    <Box sx={{ p: { xs: 1.5, sm: 3 }, overflowY: 'auto', height: '100%' }}>
       <Typography variant="h5" sx={{ mb: 2 }}>Simulation Diagnostics</Typography>
 
       <SummaryCards summary={summary} />
@@ -354,6 +435,8 @@ export function DiagnosticsView() {
         warningCount={summary.warning_count}
         errorCount={summary.error_count}
       />
+
+      {supplyAdjustment && <SupplyAdjustmentSection data={supplyAdjustment} />}
 
       {/* Convergence Chart */}
       {convergenceRecords.length > 0 && (

@@ -1,4 +1,4 @@
-"""Coverage tests for pyiwfm.io.stream_writer module.
+"""Coverage tests for pyiwfm.io.streams.writer module.
 
 Targets uncovered branches and edge cases including:
 - StreamWriterConfig default and custom properties
@@ -13,13 +13,15 @@ Targets uncovered branches and edge cases including:
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from pyiwfm.io.stream_writer import (
+from pyiwfm.components.stream import StreamInflow
+from pyiwfm.io.streams.writer import (
     StreamComponentWriter,
     StreamWriterConfig,
     write_stream_component,
@@ -141,7 +143,11 @@ def model_with_full_streams():
     )
     streams.bypasses = {1: bp}
 
-    streams.inflows = [MagicMock()]
+    streams.inflows = [
+        StreamInflow(
+            stream_node=1, rates=[1.0, 2.0], times=[datetime(2000, 1, 2), datetime(2000, 1, 3)]
+        )
+    ]
     model.streams = streams
     model.source_files = {}
     return model
@@ -410,6 +416,7 @@ class TestStreamWriteBypassSpecs:
         )
         streams = MagicMock()
         streams.bypasses = {1: bp}
+        streams.inflows = []
         model.streams = streams
 
         config = StreamWriterConfig(output_dir=tmp_path)
@@ -443,7 +450,7 @@ class TestStreamWriterMisc:
         self, tmp_path: Path, bare_model: MagicMock, mock_engine: MagicMock
     ) -> None:
         """write_stream_component() convenience function works."""
-        with patch("pyiwfm.io.stream_writer.TemplateEngine", return_value=mock_engine):
+        with patch("pyiwfm.io.streams.writer.TemplateEngine", return_value=mock_engine):
             results = write_stream_component(bare_model, tmp_path)
         assert "main" in results
 
@@ -452,7 +459,7 @@ class TestStreamWriterMisc:
     ) -> None:
         """write_stream_component() uses provided config."""
         config = StreamWriterConfig(output_dir=tmp_path, version="5.0")
-        with patch("pyiwfm.io.stream_writer.TemplateEngine", return_value=mock_engine):
+        with patch("pyiwfm.io.streams.writer.TemplateEngine", return_value=mock_engine):
             results = write_stream_component(bare_model, tmp_path, config=config)
         assert "main" in results
         # Config output_dir is updated to match the passed output_dir
@@ -511,7 +518,7 @@ class TestStreamWriteInflowTs:
         mock_ts_writer.write.return_value = expected_path
 
         with patch(
-            "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+            "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
             return_value=mock_ts_writer,
         ):
             path = writer.write_stream_inflow_ts()
@@ -678,6 +685,7 @@ class TestStreamWriteBypassSpecsDetailed:
         )
         streams = MagicMock()
         streams.bypasses = {1: bp}
+        streams.inflows = []
         model.streams = streams
 
         config = StreamWriterConfig(output_dir=tmp_path)
@@ -715,6 +723,7 @@ class TestStreamWriteBypassSpecsDetailed:
         )
         streams = MagicMock()
         streams.bypasses = {1: bp}
+        streams.inflows = []
         model.streams = streams
 
         config = StreamWriterConfig(output_dir=tmp_path)
@@ -793,11 +802,11 @@ class TestStreamV50CrossSection:
         writer = StreamComponentWriter(model, config, template_engine=mock_engine)
         path = writer.write_main()
         content = path.read_text()
-        assert "100.00" in content  # bottom_elev
-        assert "50.00" in content  # B0
-        assert "0.0350" in content  # n
-        assert "15.00" in content  # max_flow_depth
-        assert "5.0000" in content  # initial_condition
+        cs_row = next(
+            ln.split() for ln in content.splitlines() if ln.split()[:2] == ["1", "100.000000"]
+        )
+        assert [float(v) for v in cs_row[2:]] == [50.0, 1.5, 0.035, 15.0]  # B0 s n depth
+        assert any(ln.split() == ["1", "5"] for ln in content.splitlines())  # initial condition
 
 
 class TestStreamEvaporationSection:
@@ -895,7 +904,7 @@ class TestStreamDiversionDataTs:
         mock_ts_writer.write.return_value = expected_path
 
         with patch(
-            "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+            "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
             return_value=mock_ts_writer,
         ):
             path = writer.write_diversion_data_ts()
@@ -915,7 +924,7 @@ class TestStreamDiversionDataTs:
         mock_ts_writer.write.return_value = expected_path
 
         with patch(
-            "pyiwfm.io.timeseries_writer.IWFMTimeSeriesDataWriter",
+            "pyiwfm.io.timeseries.writer.IWFMTimeSeriesDataWriter",
             return_value=mock_ts_writer,
         ):
             writer.write_surface_area_ts()

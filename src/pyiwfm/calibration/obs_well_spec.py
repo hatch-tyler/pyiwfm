@@ -4,7 +4,8 @@ Reader for observation well specification files (multi-layer target input).
 The obs well spec file defines wells with screen intervals for
 transmissivity-weighted depth averaging of groundwater heads.
 
-File format (whitespace-delimited, one header line)::
+File format (whitespace-delimited, one header line; blank lines are
+skipped and there are no comment lines)::
 
     Name                X           Y    Element   BOS    TOS  OverwriteLayer
     S_380313N1219426W  6302184.5  2161430.2   1234  -175.44  -105.44  -1
@@ -75,21 +76,27 @@ def read_obs_well_spec(filepath: Path | str) -> list[ObsWellSpec]:
         raise FileNotFoundError(f"Obs well spec file not found: {path}")
 
     wells: list[ObsWellSpec] = []
+    seen: set[str] = set()
 
-    with open(path) as f:
-        # Skip header line
-        header = f.readline()
-        if not header:
-            return wells
-
-        for line_num, line in enumerate(f, start=2):
+    with open(path, encoding="utf-8") as f:
+        header_read = False
+        for line_num, line in enumerate(f, start=1):
             stripped = line.strip()
-            if not stripped or stripped.startswith("#") or stripped.startswith("C"):
+            # Blank lines are skipped; the first other line is the header.
+            # There are no comment lines: names such as C_349836N1189228W001
+            # are wells (IWFM2OBS used to drop names starting with C).
+            if not stripped:
+                continue
+            if not header_read:
+                header_read = True
                 continue
 
             parts = stripped.split()
             if len(parts) < 6:
-                continue
+                raise ValueError(
+                    f"Error parsing obs well spec at line {line_num}: "
+                    "NAME X Y ELEMENT BOS TOS [LAYER] expected"
+                )
 
             try:
                 name = parts[0]
@@ -99,6 +106,11 @@ def read_obs_well_spec(filepath: Path | str) -> list[ObsWellSpec]:
                 bos = float(parts[4])
                 tos = float(parts[5])
                 overwrite = int(parts[6]) if len(parts) > 6 else -1
+                if overwrite == 0 or overwrite < -1:
+                    raise ValueError(f"well {name}: LAYER must be -1 (use the screen) or >= 1")
+                if name.upper() in seen:
+                    raise ValueError(f"well {name} is listed twice")
+                seen.add(name.upper())
 
                 wells.append(
                     ObsWellSpec(

@@ -14,7 +14,7 @@ authors = [
 ]
 keywords = ["iwfm", "hydrology", "groundwater", "water-resources", "modeling"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: GNU General Public License v2 (GPLv2)",
     "Operating System :: OS Independent",
@@ -63,6 +63,7 @@ dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
     "pytest-benchmark>=4.0",
+    "pytest-xdist>=3.0",
     "hypothesis>=6.0",
     "mypy>=1.0",
     "ruff>=0.1.0",
@@ -82,8 +83,15 @@ docs = [
     "triangle>=20200424 ; python_version < '3.14'",
     "gmsh>=4.11",
 ]
+fast-calib = [
+    # Numba JIT kernel for the calibration FE-interpolation hot path.
+    # See pyiwfm.calibration._kernels and docs/user_guide/calibration.rst
+    # § Performance. Adds ~50MB (numba + bundled LLVM); not in [all] so
+    # users who never run results_extraction don't pay the cost.
+    "numba>=0.59",
+]
 all = [
-    "pyiwfm[mesh,viz,webapi,pest]",
+    "pyiwfm[mesh,viz,webapi,pest,fast-calib]",
 ]
 
 [project.scripts]
@@ -148,6 +156,7 @@ markers = [
     "property: marks tests as property-based tests",
     "roundtrip: marks tests as roundtrip integration tests",
     "benchmark: marks tests as performance benchmarks",
+    "verification: compares IWFM results with analytical solutions",
 ]
 
 [tool.coverage.run]
@@ -194,6 +203,8 @@ line-length = 100
 exclude = ["src/pyiwfm/_version.py"]
 
 [tool.ruff.lint]
+preview = true
+explicit-preview-rules = true
 select = [
     "E",   # pycodestyle errors
     "W",   # pycodestyle warnings
@@ -204,10 +215,12 @@ select = [
     "UP",  # pyupgrade
     "NPY", # numpy-specific rules
 ]
+extend-select = [
+    "PLW1514",  # unspecified-encoding (force encoding= on text-mode open()) — preview rule
+]
 ignore = [
     "E501",  # line too long (handled by formatter)
 ]
 
 [tool.ruff.lint.isort]
 known-first-party = ["pyiwfm"]
-

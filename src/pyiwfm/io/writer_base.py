@@ -19,14 +19,14 @@ from typing import TYPE_CHECKING, Any, TextIO
 import numpy as np
 from numpy.typing import NDArray
 
+from pyiwfm.io.ascii.writer import ensure_parent_dir
 from pyiwfm.io.config import OutputFormat, TimeSeriesOutputConfig
-from pyiwfm.io.iwfm_writer import ensure_parent_dir
 from pyiwfm.templates.engine import TemplateEngine
 
 if TYPE_CHECKING:
     from pyiwfm.core.model import IWFMModel
-    from pyiwfm.io.comment_metadata import CommentMetadata
-    from pyiwfm.io.comment_writer import CommentWriter
+    from pyiwfm.io.ascii.comment_metadata import CommentMetadata
+    from pyiwfm.io.ascii.comment_writer import CommentWriter
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ class TemplateWriter(ABC):
             CommentWriter instance configured with our comment_metadata.
         """
         if self._comment_writer is None:
-            from pyiwfm.io.comment_writer import CommentWriter
+            from pyiwfm.io.ascii.comment_writer import CommentWriter
 
             self._comment_writer = CommentWriter(
                 self.comment_metadata,
@@ -322,7 +322,7 @@ class TimeSeriesWriter:
         output_path = self.output_dir / text_file
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             # Write header
             if header_lines:
                 for line in header_lines:
@@ -337,7 +337,7 @@ class TimeSeriesWriter:
             f.write("\n")
 
             # Write data rows
-            from pyiwfm.io.timeseries_ascii import format_iwfm_timestamp
+            from pyiwfm.io.timeseries.ascii import format_iwfm_timestamp
 
             for i, dt in enumerate(dates):
                 ts_str = format_iwfm_timestamp(dt)
@@ -357,7 +357,7 @@ class TimeSeriesWriter:
         output_path = self.output_dir / text_file
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             # Header
             f.write(f"C  Time series: {ts_spec.name}\n")
             if ts_spec.units:
@@ -368,7 +368,7 @@ class TimeSeriesWriter:
             f.write(f"C  {'DATE/TIME':<21} {'VALUE':>14}\n")
 
             # Data
-            from pyiwfm.io.timeseries_ascii import format_iwfm_timestamp
+            from pyiwfm.io.timeseries.ascii import format_iwfm_timestamp
 
             for dt, val in zip(ts_spec.dates, ts_spec.values, strict=False):
                 ts_str = format_iwfm_timestamp(dt)
@@ -502,7 +502,8 @@ class ComponentWriter(TemplateWriter):
         if ref_path is None or str(ref_path).strip() == "":
             path_str = ""
         else:
-            path_str = str(ref_path).replace("\\", "/")
+            # IWFM ends a value at '/': write '\' separators
+            path_str = str(ref_path).replace("/", "\\")
 
         if description:
             file.write(f"{path_str:<60}  / {description}\n")

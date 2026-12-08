@@ -120,7 +120,7 @@ class TestGetOrConvertHydrograph:
     """Cover _get_or_convert_hydrograph HDF5 loading and text fallback."""
 
     def test_hdf5_path_success(self, tmp_path: Path) -> None:
-        """Lines 766-779: HDF5 suffix loads via LazyHydrographDataLoader."""
+        """Lines 766-779: HDF5 suffix loads via LazyTabularLoader."""
         hdf_path = tmp_path / "hydro.hdf"
         hdf_path.write_text("dummy")
 
@@ -132,7 +132,7 @@ class TestGetOrConvertHydrograph:
         mock_loader.n_columns = 3
 
         with patch(
-            "pyiwfm.io.hydrograph_loader.LazyHydrographDataLoader",
+            "pyiwfm.io.timeseries.lazy.LazyTabularLoader",
             return_value=mock_loader,
         ):
             result = ms._get_or_convert_hydrograph(hdf_path)
@@ -148,7 +148,7 @@ class TestGetOrConvertHydrograph:
         ms._model = _mock_model()
 
         with patch(
-            "pyiwfm.io.hydrograph_loader.LazyHydrographDataLoader",
+            "pyiwfm.io.timeseries.lazy.LazyTabularLoader",
             side_effect=Exception("corrupt HDF5"),
         ):
             result = ms._get_or_convert_hydrograph(hdf_path)
@@ -169,10 +169,10 @@ class TestGetOrConvertHydrograph:
 
         with (
             patch(
-                "pyiwfm.io.hydrograph_converter.convert_hydrograph_to_hdf",
+                "pyiwfm.io.timeseries.lazy.TimeSeriesCache.from_iwfm_hydrograph_text",
             ) as mock_convert,
             patch(
-                "pyiwfm.io.hydrograph_loader.LazyHydrographDataLoader",
+                "pyiwfm.io.timeseries.lazy.LazyTabularLoader",
                 return_value=mock_loader,
             ),
         ):
@@ -195,7 +195,7 @@ class TestGetOrConvertHydrograph:
 
         with (
             patch(
-                "pyiwfm.io.hydrograph_converter.convert_hydrograph_to_hdf",
+                "pyiwfm.io.timeseries.lazy.TimeSeriesCache.from_iwfm_hydrograph_text",
                 side_effect=Exception("convert fail"),
             ),
             patch(
@@ -470,7 +470,7 @@ class TestZBudgetReaders:
         mock_reader = MagicMock()
         mock_reader.descriptor = "GW ZBudget"
 
-        with patch("pyiwfm.io.zbudget.ZBudgetReader", return_value=mock_reader):
+        with patch("pyiwfm.io.budget.zone_reader.ZBudgetReader", return_value=mock_reader):
             result = ms.get_zbudget_reader("gw")
 
         assert result is mock_reader
@@ -497,7 +497,7 @@ class TestZBudgetReaders:
         ms._results_dir = tmp_path
 
         with patch(
-            "pyiwfm.io.zbudget.ZBudgetReader",
+            "pyiwfm.io.budget.zone_reader.ZBudgetReader",
             side_effect=Exception("corrupt file"),
         ):
             result = ms.get_zbudget_reader("gw")
@@ -517,7 +517,7 @@ class TestZBudgetReaders:
         mock_reader = MagicMock()
         mock_reader.descriptor = "GW ZBudget"
 
-        with patch("pyiwfm.io.zbudget.ZBudgetReader", return_value=mock_reader):
+        with patch("pyiwfm.io.budget.zone_reader.ZBudgetReader", return_value=mock_reader):
             result = ms.get_zbudget_reader("gw")
 
         assert result is mock_reader
@@ -588,14 +588,20 @@ class TestGetCachePathSourceDirFallback:
     """Cover _get_cache_path source_dir metadata fallback (line 1530)."""
 
     def test_source_dir_fallback(self, tmp_path: Path) -> None:
-        """Line 1530: When results_dir is None, use source_dir from metadata."""
+        """When results_dir is None, use source_dir from metadata.
+
+        After the v2.0 cache-dir refactor the file lives in a
+        ``pyiwfm_cache/`` subfolder rather than directly next to the
+        source data.
+        """
         ms = _make_model_state()
         model = _mock_model(metadata={"source_dir": str(tmp_path)})
         ms._model = model
         ms._results_dir = None
 
         result = ms._get_cache_path()
-        assert result == tmp_path / "model_cache.db"
+        assert result == tmp_path / "pyiwfm_cache" / "model_cache.db"
+        assert (tmp_path / "pyiwfm_cache").is_dir()
 
 
 # ---------------------------------------------------------------------------

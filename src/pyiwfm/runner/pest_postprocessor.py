@@ -269,9 +269,10 @@ def read_pest_res(
                 }
             )
 
-    return pd.DataFrame(
+    frame: pd.DataFrame = pd.DataFrame(
         rows, columns=["name", "group", "observed", "simulated", "residual", "weight"]
     )
+    return frame
 
 
 class PestPostProcessor:
@@ -373,7 +374,7 @@ class PestPostProcessor:
         ResidualData
             Parsed residual data.
         """
-        lines = filepath.read_text().strip().split("\n")
+        lines = filepath.read_text(encoding="utf-8").strip().split("\n")
 
         names = []
         groups = []

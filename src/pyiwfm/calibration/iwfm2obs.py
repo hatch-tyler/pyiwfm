@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -214,6 +215,8 @@ def expand_obs_to_layers(
     if all(has_suffix):
         return observed  # backward compat: already per-layer
 
+    # IDs are matched case-insensitively, as in interpolate_batch
+    sim_upper = None if simulated_ids is None else {s.upper() for s in simulated_ids}
     expanded: dict[str, SMPTimeSeries] = {}
     n_expanded = 0
     for bore_id, ts in observed.items():
@@ -221,10 +224,13 @@ def expand_obs_to_layers(
             # Already has %N suffix — keep as-is
             expanded[bore_id] = ts
         else:
+            # A hydrograph named exactly as the observation (one layer)
+            if sim_upper is not None and bore_id.upper() in sim_upper:
+                expanded[bore_id] = ts
             # Expand to ID%1 .. ID%N (share arrays, read-only in interp)
             for k in range(1, n_layers + 1):
                 layer_id = f"{bore_id}%{k}"
-                if simulated_ids is not None and layer_id not in simulated_ids:
+                if sim_upper is not None and layer_id.upper() not in sim_upper:
                     continue
                 expanded[layer_id] = SMPTimeSeries(
                     bore_id=layer_id,
@@ -242,87 +248,6 @@ def expand_obs_to_layers(
             n_layers,
         )
     return expanded
-
-
-def _compute_model_dates(
-    start_date_str: str,
-    time_unit: str,
-    n_timesteps: int,
-) -> np.ndarray:
-    """Compute model dates matching Fortran ``ComputeDate`` for all time units.
-
-    The Fortran IWFM2OBS ignores ``.out`` file date strings and computes
-    dates from the timestep index via ``ComputeDate``.  This function
-    replicates that logic so Python produces identical timestamps.
-
-    Parameters
-    ----------
-    start_date_str : str
-        Simulation start date as ``"MM/DD/YYYY"`` (the date portion of BDT,
-        before the ``_24:00`` suffix).
-    time_unit : str
-        IWFM time unit string (e.g. ``"1MON"``, ``"1DAY"``, ``"1WEEK"``,
-        ``"1YEAR"``).
-    n_timesteps : int
-        Number of data lines in the ``.out`` file (= number of timesteps
-        to compute dates for, starting at iTime=1).
-
-    Returns
-    -------
-    np.ndarray
-        Array of ``datetime64[s]`` dates, one per timestep.
-    """
-    import calendar
-
-    parts = start_date_str.split("/")
-    start_mon, start_day, start_yr = int(parts[0]), int(parts[1]), int(parts[2])
-    start_dt = datetime(start_yr, start_mon, start_day)
-
-    unit = time_unit.strip().upper()
-    dates = np.empty(n_timesteps, dtype="datetime64[s]")
-
-    for i_time in range(1, n_timesteps + 1):
-        if unit == "1MON":
-            # Fortran: iTotalMon = iYr*12 + iMon - 1 + iTime
-            total_mon = start_yr * 12 + start_mon - 1 + i_time
-            yr = total_mon // 12
-            mon = total_mon % 12 + 1
-            day = calendar.monthrange(yr, mon)[1]  # last day of month
-            dt = datetime(yr, mon, day)
-        elif unit == "1YEAR":
-            # Fortran: iYr = iStartYr + iTime, keep day/month
-            yr = start_yr + i_time
-            dt = datetime(yr, start_mon, start_day)
-        elif unit == "1WEEK":
-            # Fortran: AddDays(start, 7*iTime)
-            dt = start_dt + timedelta(days=7 * i_time)
-        else:
-            # 1DAY and sub-daily: AddDays(start, iTime)
-            dt = start_dt + timedelta(days=i_time)
-
-        dates[i_time - 1] = np.datetime64(dt, "s")
-
-    return dates
-
-
-def _replace_timestamps(
-    simulated: dict[str, SMPTimeSeries],
-    computed_dates: np.ndarray,
-) -> None:
-    """Replace parsed ``.out`` timestamps with ``ComputeDate``-equivalent dates.
-
-    Modifies *simulated* in place.
-
-    Parameters
-    ----------
-    simulated : dict[str, SMPTimeSeries]
-        Simulated time series dict from ``.out`` file.
-    computed_dates : np.ndarray
-        Dates from :func:`_compute_model_dates`.
-    """
-    for ts in simulated.values():
-        if len(ts.times) == len(computed_dates):
-            ts.times = computed_dates.copy()
 
 
 def deduplicate_smp(
@@ -418,7 +343,7 @@ def read_head_difference_pairs(path: str | Path) -> list[HeadDifferencePair]:
         If a pair has identical IDs or a line has fewer than 2 tokens.
     """
     pairs: list[HeadDifferencePair] = []
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         for lineno, line in enumerate(f, 1):
             stripped = line.strip()
             if not stripped or stripped.startswith(("C", "c", "*", "#")):
@@ -500,6 +425,10 @@ class MultiLayerWellSpec:
         Bottom elevation of the well screen.
     top_of_screen : float
         Top elevation of the well screen.
+    overwrite_layer : int
+        ``-1``: weight the layers by the transmissivity of the screened
+        part of each; ``k >= 1``: layer ``k`` only (the LAYER column of
+        the observation well file).
     """
 
     name: str
@@ -508,6 +437,7 @@ class MultiLayerWellSpec:
     element_id: int
     bottom_of_screen: float
     top_of_screen: float
+    overwrite_layer: int = -1
 
 
 def compute_multilayer_weights(
@@ -542,11 +472,14 @@ def compute_multilayer_weights(
     NDArray[np.float64]
         Layer weights array, shape ``(n_layers,)``, summing to 1.
     """
-    # Fortran: if iOverwriteLayer > 0, use only that layer
-    if hasattr(well, "overwrite_layer") and well.overwrite_layer > 0:
+    # LAYER k >= 1: that layer only
+    layer = getattr(well, "overwrite_layer", -1)
+    if layer > 0:
         n_lay = stratigraphy.n_layers
+        if layer > n_lay:
+            raise ValueError(f"well {well.name}: LAYER {layer} is not a layer from 1 to {n_lay}")
         w = np.zeros(n_lay)
-        w[well.overwrite_layer - 1] = 1.0  # 1-based to 0-based
+        w[layer - 1] = 1.0  # 1-based to 0-based
         return w
 
     n_layers = stratigraphy.n_layers
@@ -561,54 +494,50 @@ def compute_multilayer_weights(
         interp = FEInterpolator(grid)
         _elem_id, node_ids, weights = interp.interpolate(well.x, well.y)
 
-    # Interpolate layer elevations at well location
-    layer_tops = np.zeros(n_layers)
-    layer_bots = np.zeros(n_layers)
+    # Interpolate layer top/bottom elevations at the well location.
+    # Vectorised across layers — pull the FE-node rows from the
+    # stratigraphy arrays once, then take a single matrix-vector
+    # product per layer-of-stack via `weights @ slice`.
+    node_idx = np.asarray([nid - 1 for nid in node_ids], dtype=np.int64)
+    weights_arr = np.asarray(weights, dtype=np.float64)
+    top_slice = stratigraphy.top_elev[node_idx, :]  # (n_fe_nodes, n_layers)
+    bot_slice = stratigraphy.bottom_elev[node_idx, :]
+    layer_tops = weights_arr @ top_slice  # (n_layers,)
+    layer_bots = weights_arr @ bot_slice  # (n_layers,)
 
-    for k in range(n_layers):
-        # Layer top = bottom of layer above (or ground surface for first)
-        top_vals = {}
-        bot_vals = {}
-        for nid in node_ids:
-            idx = nid - 1  # 1-based to 0-based
-            top_vals[nid] = float(stratigraphy.top_elev[idx, k])
-            bot_vals[nid] = float(stratigraphy.bottom_elev[idx, k])
-
-        # Weighted interpolation using shape functions
-        layer_tops[k] = sum(top_vals[nid] * weights[i] for i, nid in enumerate(node_ids))
-        layer_bots[k] = sum(bot_vals[nid] * weights[i] for i, nid in enumerate(node_ids))
-
-    # Compute screen-layer intersection thickness
+    # Compute screen-layer intersection thickness. Vectorised:
+    # min/max with broadcasted scalars → element-wise clamp on overlap.
     bos = well.bottom_of_screen
     tos = well.top_of_screen
-
-    thicknesses = np.zeros(n_layers)
-    for k in range(n_layers):
-        overlap_top = min(tos, layer_tops[k])
-        overlap_bot = max(bos, layer_bots[k])
-        thicknesses[k] = max(0.0, overlap_top - overlap_bot)
+    overlap_top = np.minimum(tos, layer_tops)
+    overlap_bot = np.maximum(bos, layer_bots)
+    thicknesses = np.maximum(0.0, overlap_top - overlap_bot)
 
     # Get HK at well location for each layer
-    hk_at_well = np.zeros(n_layers)
     if hydraulic_conductivity.ndim == 1:
         hk_at_well = hydraulic_conductivity.copy()
     else:
-        for k in range(n_layers):
-            hk_vals = {nid: hydraulic_conductivity[k, nid - 1] for nid in node_ids}
-            hk_at_well[k] = sum(hk_vals[nid] * weights[i] for i, nid in enumerate(node_ids))
+        # Same vectorisation: pull FE-node columns once, single
+        # matrix-vector product across layers.
+        hk_slice = hydraulic_conductivity[:, node_idx]  # (n_layers, n_fe_nodes)
+        hk_at_well = hk_slice @ weights_arr  # (n_layers,)
 
     # Transmissivity per layer
     t_k = thicknesses * hk_at_well
     t_total = np.sum(t_k)
 
     if t_total == 0.0:
-        # Fortran: weight=1.0 for first non-zero-thickness layer (or layer 0 if all zero)
+        # No transmissive overlap (e.g. a screen in an aquitard): the layer
+        # nearest to the screen's mid point, among the layers present at the
+        # well (IWFM2OBS of the IWFM fork; it used to fall back to layer 1)
         w = np.zeros(n_layers)
-        nonzero = np.where(thicknesses > 0.0)[0]
-        w[nonzero[0] if len(nonzero) > 0 else 0] = 1.0
+        mid = 0.5 * (tos + bos)
+        dist = np.maximum(0.0, np.maximum(mid - layer_tops, layer_bots - mid))
+        dist = np.where(layer_tops > layer_bots, dist, np.inf)
+        w[int(np.argmin(dist)) if np.isfinite(dist).any() else n_layers - 1] = 1.0
         return w
 
-    return t_k / t_total
+    return np.asarray(t_k / t_total, dtype=np.float64)
 
 
 def compute_composite_subsidence(
@@ -762,7 +691,9 @@ class IWFM2OBSHydBlock:
     Attributes
     ----------
     model_smp : str
-        Model hydrograph SMP path (ignored in model-discovery mode).
+        Model hydrographs: ``AUTO`` (the output the model's main files
+        specify), a ResultsExtract input file, or a model hydrograph SMP
+        file.
     obs_smp : str
         Observation SMP path (blank = skip this type).
     output_smp : str
@@ -773,6 +704,9 @@ class IWFM2OBSHydBlock:
         PEST instruction file path (blank = skip).
     pcf_file : str
         PEST PCF file path (blank = skip).
+    results_extract : bool
+        ``model_smp`` is a ResultsExtract input file (its second data line
+        is a DATATYPE, HEAD or SUBSIDENCE...).
     """
 
     model_smp: str = ""
@@ -781,6 +715,12 @@ class IWFM2OBSHydBlock:
     threshold: float = 1.0
     ins_file: str = ""
     pcf_file: str = ""
+    results_extract: bool = False
+
+    @property
+    def is_auto(self) -> bool:
+        """The model's own hydrograph output is used (``AUTO``)."""
+        return self.model_smp.strip().upper() == "AUTO"
 
 
 @dataclass
@@ -812,14 +752,17 @@ class IWFM2OBSInputFile:
         Whether to enable multi-layer T-weighted averaging.
     multilayer_obs_well_file : str
         Observation well locations + screen intervals.
-    multilayer_elements_file : str
-        IWFM element connectivity file.
-    multilayer_nodes_file : str
-        IWFM node coordinates file.
+    multilayer_factxy : float
+        FACTXY of the observation well coordinates (current layout: the
+        line after the well file; the grid, stratigraphy and Kh come from
+        the simulation). Former layout: the FACT of its node file, since
+        the former IWFM2OBS used the node coordinates without it.
+    multilayer_elements_file, multilayer_nodes_file : str
+        Former layout only: IWFM element and node files.
     multilayer_stratigraphy_file : str
-        IWFM stratigraphy (layer elevations) file.
+        Former layout only: IWFM stratigraphy file.
     multilayer_gw_main_file : str
-        IWFM GW main file (for hydraulic conductivity).
+        Former layout only: IWFM GW main file (for hydraulic conductivity).
     """
 
     simulation_main_file: str = ""
@@ -832,6 +775,7 @@ class IWFM2OBSInputFile:
     head_diff_file: str = ""
     multilayer_enabled: bool = False
     multilayer_obs_well_file: str = ""
+    multilayer_factxy: float = 1.0
     multilayer_elements_file: str = ""
     multilayer_nodes_file: str = ""
     multilayer_stratigraphy_file: str = ""
@@ -845,8 +789,8 @@ def _next_data_value_i2o(f: Any) -> str:
     Returns the data value with comment text removed, or empty string
     for blank data lines (which are significant in IWFM2OBS blocks).
     """
-    from pyiwfm.io.iwfm_reader import is_comment_line as _is_iwfm_comment
-    from pyiwfm.io.iwfm_reader import strip_inline_comment
+    from pyiwfm.io.ascii.reader import is_comment_line as _is_iwfm_comment
+    from pyiwfm.io.ascii.reader import strip_inline_comment
 
     for raw in f:
         raw_line = raw.rstrip("\n\r")
@@ -881,7 +825,7 @@ def _read_hyd_block(f: Any) -> IWFM2OBSHydBlock:
     )
 
 
-def read_iwfm2obs_config(path: str | Path) -> IWFM2OBSInputFile:
+def read_iwfm2obs_config(path: str | Path, base_dir: str | Path | None = None) -> IWFM2OBSInputFile:
     """Parse an IWFM2OBS input file (``iwfm2obs_template.in`` format).
 
     Reads the structured Fortran-compatible config with 4 hydrograph blocks
@@ -892,6 +836,11 @@ def read_iwfm2obs_config(path: str | Path) -> IWFM2OBSInputFile:
     ----------
     path : str or Path
         Path to the IWFM2OBS input file.
+    base_dir : str or Path, optional
+        Folder that relative paths in the file are taken from: the folder
+        IWFM2OBS is run in (default: the current directory). Used to read
+        the node file's FACT (former layout) and to recognize ResultsExtract
+        input files.
 
     Returns
     -------
@@ -900,7 +849,7 @@ def read_iwfm2obs_config(path: str | Path) -> IWFM2OBSInputFile:
     """
     result = IWFM2OBSInputFile()
 
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         # Line 1: Simulation main file (or date format for old format)
         first = _next_data_value_i2o(f)
 
@@ -933,12 +882,201 @@ def read_iwfm2obs_config(path: str | Path) -> IWFM2OBSInputFile:
         result.multilayer_enabled = ml_raw.upper().startswith("Y")
         if result.multilayer_enabled:
             result.multilayer_obs_well_file = _next_data_value_i2o(f)
-            result.multilayer_elements_file = _next_data_value_i2o(f)
-            result.multilayer_nodes_file = _next_data_value_i2o(f)
-            result.multilayer_stratigraphy_file = _next_data_value_i2o(f)
-            result.multilayer_gw_main_file = _next_data_value_i2o(f)
+            # Current layout: FACTXY. Former layout: element, node,
+            # stratigraphy and GW main files (the fork's IWFM2OBS stops at it)
+            nxt = _next_data_value_i2o(f)
+            try:
+                result.multilayer_factxy = float(nxt.split()[0])
+            except (ValueError, IndexError):
+                result.multilayer_elements_file = nxt
+                result.multilayer_nodes_file = _next_data_value_i2o(f)
+                result.multilayer_stratigraphy_file = _next_data_value_i2o(f)
+                result.multilayer_gw_main_file = _next_data_value_i2o(f)
+
+    base_dir = Path.cwd() if base_dir is None else Path(base_dir)
+    if result.multilayer_nodes_file:
+        # The former IWFM2OBS used the node file's coordinates without its
+        # FACT, so the well X, Y are in those units: FACTXY = FACT
+        result.multilayer_factxy = _node_file_factor(base_dir / result.multilayer_nodes_file)
+    for block in (result.gw, result.stream, result.tiledrain, result.subsidence):
+        if block.model_smp and not block.is_auto:
+            block.results_extract = is_results_extract_input(base_dir / block.model_smp)
 
     return result
+
+
+def _node_file_factor(path: Path) -> float:
+    """FACT of an IWFM node file (the data line after ND); 1.0 if unread."""
+    from pyiwfm.io.ascii.reader import next_data_value
+
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            next_data_value(f)  # ND
+            return float(next_data_value(f).split()[0])
+    except (OSError, ValueError, IndexError):
+        logger.warning("Cannot read FACT from node file %s; FACTXY = 1.0", path)
+        return 1.0
+
+
+def is_results_extract_input(path: str | Path) -> bool:
+    """Whether *path* is a ResultsExtract input file: its second data line
+    is a DATATYPE (HEAD, SUBSIDENCE...), where an SMP file has a date."""
+    from pyiwfm.io.ascii.reader import strip_inline_comment
+
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            n = 0
+            for line in f:
+                if not line.strip() or line[0] in "Cc*":
+                    continue
+                n += 1
+                if n < 2:
+                    continue
+                tokens = strip_inline_comment(line)[0].split()
+                token = tokens[0].upper() if tokens else ""
+                return token == "HEAD" or token.startswith("SUBSIDENCE")
+    except OSError:
+        return False
+    return False
+
+
+@dataclass
+class ResultsExtractInput:
+    """A ResultsExtract input file.
+
+    Attributes
+    ----------
+    simulation_file : str
+        SIMFILE as written.
+    data_type : str
+        DATATYPE, upper case (``HEAD``, ``SUBSIDENCE``...).
+    output_file : Path
+        OUTFILE, relative to the input file's folder.
+    coord_factor : float
+        FACTXY.
+    locations : list
+        One :class:`~pyiwfm.components.groundwater.HydrographLocation` per
+        hydrograph (column of the output), with its NAME and LAYER; ``x``
+        and ``y`` in model units (``HYDTYP 1``: ``node_id`` is set).
+    """
+
+    simulation_file: str
+    data_type: str
+    output_file: Path
+    coord_factor: float
+    locations: list[Any] = field(default_factory=list)
+
+
+def read_results_extract_input(path: str | Path) -> ResultsExtractInput:
+    """Read a ResultsExtract input file: SIMFILE, DATATYPE, OUTFILE, NHYD,
+    FACTXY, then NHYD lines ``ID HYDTYP LAYER X Y NAME`` (HYDTYP 0) or
+    ``ID HYDTYP LAYER NODE NAME`` (HYDTYP 1)."""
+    from pyiwfm.components.groundwater import HydrographLocation
+    from pyiwfm.io.ascii.reader import strip_inline_comment
+
+    path = Path(path)
+    values: list[str] = []
+    rows: list[str] = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip() or line[0] in "Cc*":
+                continue
+            if len(values) < 5:
+                values.append(strip_inline_comment(line)[0].strip())
+            else:
+                rows.append(line.strip())
+    if len(values) < 5:
+        raise ValueError(f"{path}: SIMFILE, DATATYPE, OUTFILE, NHYD and FACTXY expected")
+    sim_file, data_type, out_file, nhyd_raw, factxy_raw = values
+    try:
+        n_hyd = int(nhyd_raw.split()[0])
+        factxy = float(factxy_raw.split()[0])
+    except (ValueError, IndexError) as exc:
+        raise ValueError(f"{path}: invalid NHYD or FACTXY") from exc
+    if n_hyd <= 0 or len(rows) < n_hyd:
+        raise ValueError(f"{path}: NHYD = {n_hyd}, {len(rows)} hydrograph lines")
+
+    locations = []
+    for i, row in enumerate(rows[:n_hyd], start=1):
+        parts = row.split()
+        hydtyp = int(parts[1])
+        layer = int(parts[2])
+        name = parts[-1] if len(parts) > (5 if hydtyp == 0 else 4) else f"HYD{i}"
+        if hydtyp == 0:
+            loc = HydrographLocation(
+                node_id=0,
+                layer=layer,
+                x=float(parts[3]) * factxy,
+                y=float(parts[4]) * factxy,
+                name=name,
+            )
+        else:
+            loc = HydrographLocation(node_id=int(parts[3]), layer=layer, x=0.0, y=0.0, name=name)
+        locations.append(loc)
+
+    return ResultsExtractInput(
+        simulation_file=sim_file,
+        data_type=data_type.split()[0].upper() if data_type else "",
+        output_file=path.parent / out_file,
+        coord_factor=factxy,
+        locations=locations,
+    )
+
+
+def _base_name(name: str, layer: int) -> str:
+    """Hydrograph name without a ``%<layer>`` suffix (former convention)."""
+    suffix = f"%{layer}"
+    if layer > 0 and name.endswith(suffix) and len(name) > len(suffix):
+        return name[: -len(suffix)]
+    return name
+
+
+def hydrograph_series_ids(
+    locations: Sequence[Any],
+) -> tuple[dict[int, str], dict[str, dict[int, str]]]:
+    """Series IDs for the columns of a hydrograph file.
+
+    A well printed in several layers has one hydrograph line per layer
+    with the same NAME (``ID HYDTYP LAYER ... NAME``), or, in the former
+    convention, ``NAME%1``, ``NAME%2``. Either way its columns get the IDs
+    ``NAME%<layer>``; a name used in one layer only keeps its name.
+
+    Parameters
+    ----------
+    locations : sequence
+        Hydrograph locations in column order, with ``name`` and ``layer``.
+
+    Returns
+    -------
+    ids : dict[int, str]
+        0-based column index -> series ID.
+    layers : dict[str, dict[int, str]]
+        Upper-case base name -> {layer: series ID}.
+
+    Raises
+    ------
+    ValueError
+        If a name is used more than once for the same layer.
+    """
+    bases: list[tuple[str, int]] = []
+    by_base: dict[str, list[int]] = {}
+    for loc in locations:
+        layer = int(getattr(loc, "layer", 0) or 0)
+        base = _base_name(str(loc.name), layer)
+        key = base.upper()
+        if layer in by_base.setdefault(key, []):
+            raise ValueError(f"Hydrograph name {base} is used more than once for layer {layer}")
+        by_base[key].append(layer)
+        bases.append((base, layer))
+
+    ids: dict[int, str] = {}
+    layers: dict[str, dict[int, str]] = {}
+    for col, (base, layer) in enumerate(bases):
+        multi = len(by_base[base.upper()]) > 1
+        sid = f"{base}%{layer}" if multi or str(locations[col].name) != base else base
+        ids[col] = sid
+        layers.setdefault(base.upper(), {})[layer] = sid
+    return ids, layers
 
 
 def iwfm2obs_from_model(
@@ -951,8 +1089,17 @@ def iwfm2obs_from_model(
     grid: AppGrid | None = None,
     stratigraphy: Stratigraphy | None = None,
     hydraulic_conductivity: NDArray[np.float64] | None = None,
+    well_coord_factor: float = 1.0,
+    results_extract_inputs: Mapping[str, Path | str] | None = None,
+    preprocessor_file: Path | str | None = None,
 ) -> dict[str, dict[str, SMPTimeSeries]]:
     """Full IWFM2OBS workflow reading .out files directly from the model.
+
+    Hydrographs are matched to observations by NAME. A well printed in
+    several layers has one hydrograph line per layer with the same NAME
+    (or the former ``NAME%k``); its series are ``NAME%k`` (see
+    :func:`hydrograph_series_ids`). Subsidence of all layers of a name is
+    also summed, at every model time step, into a series ``NAME``.
 
     Steps:
 
@@ -984,11 +1131,29 @@ def iwfm2obs_from_model(
         Model stratigraphy (required for multi-layer).
     hydraulic_conductivity : NDArray[np.float64] or None
         HK array (required for multi-layer).
+    well_coord_factor : float
+        FACTXY: converts the X, Y of the observation well file to model
+        coordinates.
+    results_extract_inputs : mapping, optional
+        ``"gw"`` and/or ``"subsidence"``: a ResultsExtract input file whose
+        output (and hydrograph names and layers) replace the hydrographs
+        the model's main files specify.
+    preprocessor_file : path, optional
+        Preprocessor main file, used to load the grid, stratigraphy and Kh
+        of a multi-layer target when they are not given. Default: looked
+        for in ``Preprocessor/`` next to the simulation folder.
 
     Returns
     -------
     dict[str, dict[str, SMPTimeSeries]]
         Interpolated results keyed by type then bore ID.
+
+    Raises
+    ------
+    ValueError
+        If a hydrograph name is used twice for one layer, or a well of the
+        observation well file has hydrographs but none in a layer it
+        screens (weight > 0).
     """
     from pyiwfm.calibration.model_file_discovery import discover_hydrograph_files
     from pyiwfm.io.hydrograph_reader import IWFMHydrographReader
@@ -1007,13 +1172,63 @@ def iwfm2obs_from_model(
         "tiledrain": discovery.tiledrain_hydrograph_path,
     }
 
-    # Map type keys to hydrograph locations for bore ID mapping
-    location_map: dict[str, list[tuple[int, str]]] = {
-        "gw": [(i, loc.name) for i, loc in enumerate(discovery.gw_locations)],
-        "stream": [(i, loc.name) for i, loc in enumerate(discovery.stream_locations)],
-        "subsidence": [(i, loc.name) for i, loc in enumerate(discovery.subsidence_locations)],
-        "tiledrain": [(i, loc.name) for i, loc in enumerate(discovery.tiledrain_locations)],
+    # Multi-layer target: the grid, stratigraphy and Kh come from the
+    # simulation unless given (as the fork's IWFM2OBS reads them)
+    if obs_well_spec_path is not None and (
+        grid is None or stratigraphy is None or hydraulic_conductivity is None
+    ):
+        from pyiwfm.core.model import IWFMModel
+
+        # The simulation main file names the preprocessor's binary output,
+        # so the preprocessor main file is given or looked for next to it
+        pp_file = Path(preprocessor_file) if preprocessor_file else None
+        if pp_file is None:
+            from pyiwfm.cli._model_finder import find_preprocessor_file
+
+            sim_dir = Path(simulation_main_file).resolve().parent
+            for model_dir in (sim_dir.parent, sim_dir):
+                pp_file = find_preprocessor_file(model_dir)
+                if pp_file is not None:
+                    break
+        if pp_file is not None:
+            model = IWFMModel.from_simulation_with_preprocessor(simulation_main_file, pp_file)
+        else:
+            model = IWFMModel.from_simulation(simulation_main_file)
+        if grid is None:
+            grid = model.grid
+        if stratigraphy is None:
+            stratigraphy = model.stratigraphy
+        if hydraulic_conductivity is None:
+            params = getattr(model.groundwater, "aquifer_params", None)
+            kh = getattr(params, "kh", None)
+            if kh is None:
+                raise ValueError(
+                    f"Multi-layer target: no aquifer Kh in the model of {simulation_main_file}"
+                )
+            hydraulic_conductivity = np.asarray(kh, dtype=np.float64).T  # (n_layers, n_nodes)
+
+    # Hydrograph locations (column order) for the series IDs
+    location_map: dict[str, list[Any]] = {
+        "gw": list(discovery.gw_locations),
+        "stream": list(discovery.stream_locations),
+        "subsidence": list(discovery.subsidence_locations),
+        "tiledrain": list(discovery.tiledrain_locations),
     }
+
+    # ResultsExtract output instead of the model's own hydrographs
+    for type_key, re_file in (results_extract_inputs or {}).items():
+        re_input = read_results_extract_input(re_file)
+        expected = {"gw": "HEAD", "subsidence": "SUBSIDENCE"}.get(type_key)
+        if expected is None or not re_input.data_type.startswith(expected):
+            raise ValueError(
+                f"ResultsExtract output of type {re_input.data_type} does not fit "
+                f"the {type_key} hydrographs: {re_file}"
+            )
+        type_map[type_key] = re_input.output_file
+        location_map[type_key] = re_input.locations
+
+    # Upper-case base name -> {layer: series ID}, per type
+    layer_ids: dict[str, dict[str, dict[int, str]]] = {}
 
     results: dict[str, dict[str, SMPTimeSeries]] = {}
 
@@ -1040,28 +1255,40 @@ def iwfm2obs_from_model(
             logger.warning("No data in .out file: %s", out_path)
             continue
 
-        # Convert to SMP dict using bore IDs from discovery
-        locs = location_map.get(type_key, [])
-        bore_ids: dict[int, str] = {}
-        for col_idx, name in locs:
-            if col_idx < reader.n_columns:
-                bore_ids[col_idx] = name
+        # Series IDs from the hydrograph names and layers
+        locs = location_map.get(type_key, [])[: reader.n_columns]
+        bore_ids, layer_ids[type_key] = hydrograph_series_ids(locs)
         # If no location mapping, use column indices as IDs
         if not bore_ids:
             bore_ids = {i: f"COL{i + 1}" for i in range(reader.n_columns)}
 
         simulated = reader.get_columns_as_smp_dict(bore_ids)
 
-        # Replace parsed .out timestamps with ComputeDate-equivalent dates
-        # to match Fortran IWFM2OBS behavior (which ignores .out date strings)
-        if simulated and discovery.start_date_str and discovery.time_unit:
-            first_ts = next(iter(simulated.values()))
-            computed = _compute_model_dates(
-                discovery.start_date_str,
-                discovery.time_unit,
-                len(first_ts.times),
-            )
-            _replace_timestamps(simulated, computed)
+        # Subsidence: the layers of a name are summed at every time step
+        if type_key == "subsidence":
+            for by_layer in layer_ids[type_key].values():
+                if len(by_layer) < 2:
+                    continue
+                series = [simulated[sid] for sid in by_layer.values() if sid in simulated]
+                if not series:
+                    continue
+                first = series[0]
+                base = _base_name(next(iter(by_layer.values())), next(iter(by_layer)))
+                simulated[base] = SMPTimeSeries(
+                    bore_id=base,
+                    times=first.times,
+                    values=np.sum([np.nan_to_num(s.values) for s in series], axis=0),
+                    excluded=first.excluded,
+                )
+
+        # Model values are dated by the date of their time stamp
+        # (09/30/1974_24:00 -> 09/30/1974), as IWFM2OBS does. The first row
+        # of a GW hydrograph file is the initial state, so dates are not
+        # counted from the start date.
+        model_dates = reader.dates
+        for ts in simulated.values():
+            if len(ts.times) == len(model_dates):
+                ts.times = model_dates.copy()
 
         # Read observations
         obs_reader = SMPReader(obs_path)
@@ -1116,47 +1343,57 @@ def iwfm2obs_from_model(
         for spec in well_specs:
             well = MultiLayerWellSpec(
                 name=spec.name,
-                x=spec.x,
-                y=spec.y,
+                x=spec.x * well_coord_factor,
+                y=spec.y * well_coord_factor,
                 element_id=spec.element_id,
                 bottom_of_screen=spec.bottom_of_screen,
                 top_of_screen=spec.top_of_screen,
+                overwrite_layer=spec.overwrite_layer,
             )
             weights = compute_multilayer_weights(well, grid, stratigraphy, hydraulic_conductivity)
             all_weights.append(weights)
 
         # Compute composite heads
-        gw_results = results["gw"]
+        gw_upper = {k.upper(): v for k, v in results["gw"].items()}
+        gw_layers = layer_ids.get("gw", {})
         n_layers = stratigraphy.n_layers
 
         composite_results: dict[str, list[tuple[datetime, float]]] = {}
         for i, spec in enumerate(well_specs):
-            # Gather per-layer time series for this well
+            # Per-layer series of this well (hydrographs with its NAME)
             layer_series: dict[int, SMPTimeSeries] = {}
-            for k in range(1, n_layers + 1):
-                layer_id = f"{spec.name}%{k}"
-                if layer_id in gw_results:
-                    layer_series[k] = gw_results[layer_id]
+            for k, sid in gw_layers.get(spec.name.upper(), {}).items():
+                if sid.upper() in gw_upper:
+                    layer_series[k] = gw_upper[sid.upper()]
 
             if not layer_series:
-                continue
+                continue  # no hydrograph of this well matched an observation
+
+            # Every layer the well screens needs its hydrograph: a missing
+            # one would silently pull the average toward zero
+            for idx in np.nonzero(all_weights[i] > 0.0)[0]:
+                if int(idx) + 1 not in layer_series:
+                    raise ValueError(
+                        f"Well {spec.name} screens layer {int(idx) + 1} (weight "
+                        f"{all_weights[i][idx]:.4g}), but there is no hydrograph of it "
+                        "in that layer"
+                    )
 
             # Use first available layer's timestamps
             first_layer = next(iter(layer_series.values()))
             times = first_layer.times
 
-            composites: list[tuple[datetime, float]] = []
-            for t_idx in range(len(times)):
-                layer_vals = np.zeros(n_layers)
-                for k in range(n_layers):
-                    lid = f"{spec.name}%{k + 1}"
-                    if lid in gw_results:
-                        layer_vals[k] = gw_results[lid].values[t_idx]
-                weighted = float(np.sum(layer_vals * all_weights[i]))
-                dt = times[t_idx].astype("datetime64[us]").astype(datetime)
-                composites.append((dt, weighted))
-
-            composite_results[spec.name] = composites
+            # Weighted average as one matrix-vector product over all times
+            layer_matrix = np.zeros((len(times), n_layers))
+            for k, ts in layer_series.items():
+                if 1 <= k <= n_layers:
+                    layer_matrix[:, k - 1] = ts.values
+            weighted_per_ts = layer_matrix @ all_weights[i]  # (n_times,)
+            # Vectorise the datetime conversion the same way.
+            dt_arr = times.astype("datetime64[us]").astype(object)
+            composite_results[spec.name] = list(
+                zip(dt_arr.tolist(), weighted_per_ts.tolist(), strict=True)
+            )
 
         # Write outputs
         if composite_results:
@@ -1181,6 +1418,8 @@ def iwfm2obs_from_model(
 
         composite_sub: dict[str, SMPTimeSeries] = {}
         for spec in sub_well_specs:
+            if spec.name in sub_results:
+                continue  # already summed at every model time step
             sub_layer_series: dict[int, SMPTimeSeries] = {}
             for k in range(1, n_layers + 1):
                 layer_id = f"{spec.name}%{k}"
@@ -1233,7 +1472,7 @@ def write_multilayer_output(
     n_layers : int
         Number of model layers.
     """
-    with open(output_path, "w") as f:
+    with open(output_path, "w", encoding="utf-8") as f:
         # Header
         f.write(f"{'Name':<25s} {'Date':>10s}  {'Time':>8s}  {'Simulated':>10s}")
         for k in range(min(n_layers, 4)):

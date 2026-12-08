@@ -1,0 +1,83 @@
+C*******************************************************************************
+C
+C                  INTEGRATED WATER FLOW MODEL (IWFM)
+C
+C*******************************************************************************
+C
+C                       DISPERSIVITY DATA FILE
+C                         Transport Component
+C               
+C
+C             Project:  IWFM Public Release
+C                       California Department of Water Resources
+C                       October, 2026
+C             Filename: Dispersivity.dat
+C
+C*******************************************************************************
+C                          File Description
+C
+C   This data file contains aquifer diffusivity related data to simulate
+C   groundwater solute transport.
+C
+C*******************************************************************************
+C                  Aquifer Dispersivity for Solute Transport
+C
+C  DISPSTYOPT; Option to specify aquifer dispersivity
+C               * Enter 1: Set aquifer dispersivity as a constant value for each layer  
+C                       2: Set aquifer dispersivity at every groundwater node 
+C  FLNDISP   ; Conversion factor for aquifer longitudinal dispersivity
+C
+C-------------------------------------------------------------------------------
+C       VALUE                   DESCRIPTION
+C-------------------------------------------------------------------------------
+        1                       / DISPSTYOPT 
+        1.0                     / FLNDISP
+C*******************************************************************************
+C     OPTION 1 - SPECIFY DISPERSIVITY AS A CONSTANT AT EACH AQUIFER LAYER
+C*******************************************************************************
+C
+C    List the aquifer longitudinal dispersivity for each layer (constant value
+C     for each layer); skip if option 2 is used 
+C
+C   IDLYR   ; Aquifer layer number
+C   LNGDISP ; Longitudinal dispersivity, [L]
+C
+C-------------------------------------------------------------------------------
+C   IDLYR           LNGDISP              
+C---------------------------------------------------------------------
+      1             36.0000
+      2             36.0000
+C*******************************************************************************
+C     OPTION 2 - SPECIFY DISPERSIVITY AT EACH GROUNDWATER NODE AND LAYER
+C*******************************************************************************
+C
+C    List the groundwater nodes, and aquifer longitudinal dispersivity for
+C     each layer; skip if option 1 is used
+C
+C   IDNODE  ; Groundwater node number
+C   LNGDISP ; Longitudinal dispersivity, [L]
+C
+C-------------------------------------------------------------------------------
+C                           Layer  1
+C                           Layer  2
+C                              .
+C                              .
+C                           Layer  NL
+C
+C                         Longitudinal           
+C                          Dispersivity    
+C    IDNODE                 LNGDISP              
+C-------------------------------------------------------------------------------
+*
+*
+C-------------------------------------------------------------------------------
+C                  Horizontal and Vertical Dispersivity Ratios
+C
+C   HTRLNGDSPR ; Horizontal transverse to longitudinal dispersivity ratio
+C   VTRLNGDSPR ; Vertical transverse to longitudinal dispersivity ratio
+C
+C-------------------------------------------------------------------------------
+C     VALUE               DESCRIPTION
+C-------------------------------------------------------------------------------                
+      0.1                 / HTRLNGDSPR
+      0.1                 / VTRLNGDSPR

@@ -1,5 +1,5 @@
 """
-Comprehensive tests for pyiwfm.io.gw_main_writer module.
+Comprehensive tests for pyiwfm.io.groundwater.main_writer module.
 
 Tests the IWFM GW main file writer which serializes a GWMainFileConfig
 object to the IWFM-format groundwater component main file.
@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from pyiwfm.io.gw_main_writer import (
+from pyiwfm.io.groundwater.main_writer import (
     _write_comment,
     _write_path,
     _write_value,
@@ -96,6 +96,12 @@ def _make_config(**overrides):
         "aquifer_params": None,
         "kh_anomalies": [],
         "initial_heads": None,
+        "aq_time_unit_kh": "1DAY",
+        "aq_time_unit_v": "1DAY",
+        "aq_time_unit_l": "1DAY",
+        "kh_anomaly_time_unit": "1DAY",
+        "return_flow_flag": 0,
+        "return_flow_destinations": [],
     }
     defaults.update(overrides)
     for key, value in defaults.items():
@@ -191,14 +197,14 @@ class TestWritePath:
     def test_path_with_value(self):
         buf = io.StringIO()
         p = Path("Simulation/GW_BC.dat")
-        _write_path(buf, p, "BCFL - Boundary conditions file")
+        _write_path(buf, Path("."), p, "BCFL - Boundary conditions file")
         line = buf.getvalue()
-        assert str(p) in line
+        assert r"Simulation\GW_BC.dat" in line
         assert "/ BCFL - Boundary conditions file" in line
 
     def test_path_none(self):
         buf = io.StringIO()
-        _write_path(buf, None, "SUBSFL - Subsidence file")
+        _write_path(buf, Path("."), None, "SUBSFL - Subsidence file")
         line = buf.getvalue()
         # When None, writes empty string as the value
         assert "/ SUBSFL - Subsidence file" in line
@@ -210,15 +216,15 @@ class TestWritePath:
     def test_path_no_description(self):
         buf = io.StringIO()
         p = Path("some/file.dat")
-        _write_path(buf, p)
+        _write_path(buf, Path("."), p)
         line = buf.getvalue()
         # With no description, _write_value uses the no-description branch
         assert "/ " not in line
-        assert str(p) in line
+        assert r"some\file.dat" in line
 
     def test_path_none_no_description(self):
         buf = io.StringIO()
-        _write_path(buf, None)
+        _write_path(buf, Path("."), None)
         line = buf.getvalue()
         assert line == "     \n"
 
@@ -316,11 +322,11 @@ class TestWriteGWMainFileFull:
         outfile = tmp_path / "gw_main.dat"
         write_gw_main_file(full_config, outfile)
         content = outfile.read_text()
-        assert str(Path("Simulation/GW_BC.dat")) in content
+        assert r"Simulation\GW_BC.dat" in content
         assert "/ BCFL - Boundary conditions file" in content
-        assert str(Path("Simulation/GW_TD.dat")) in content
+        assert r"Simulation\GW_TD.dat" in content
         assert "/ TDFL - Tile drain file" in content
-        assert str(Path("Simulation/GW_OVR.dat")) in content
+        assert r"Simulation\GW_OVR.dat" in content
         assert "/ OVRWRTFL - Overwrite file" in content
 
     def test_none_paths_written_as_blank(self, tmp_path, full_config):
@@ -348,13 +354,13 @@ class TestWriteGWMainFileFull:
         outfile = tmp_path / "gw_main.dat"
         write_gw_main_file(full_config, outfile)
         content = outfile.read_text()
-        assert str(Path("Results/GW_Vel.out")) in content
+        assert r"Results\GW_Vel.out" in content
         assert "/ VELOUTFL" in content
-        assert str(Path("Results/GW_HeadAll.hdf")) in content
+        assert r"Results\GW_HeadAll.hdf" in content
         assert "/ GWALLOUTFL" in content
-        assert str(Path("Results/GW_Budget.hdf")) in content
+        assert r"Results\GW_Budget.hdf" in content
         assert "/ GWBUDFL" in content
-        assert str(Path("Results/GW_FinalHeads.dat")) in content
+        assert r"Results\GW_FinalHeads.dat" in content
         assert "/ FNGWFL" in content
 
     def test_debug_flag(self, tmp_path, full_config):
@@ -375,39 +381,33 @@ class TestWriteGWMainFileFull:
         # Check coord factor
         assert "/ FACTXY" in content
         # Check hydrograph output file
-        assert str(Path("Results/GW_Hydro.out")) in content
+        assert r"Results\GW_Hydro.out" in content
         assert "/ GWHYDOUTFL" in content
 
     def test_hydrograph_locations_format(self, tmp_path, full_config):
         outfile = tmp_path / "gw_main.dat"
         write_gw_main_file(full_config, outfile)
         content = outfile.read_text()
-        # First location: node_id=10, layer=1, x=1234567.1234, y=9876543.5678, name=Well-A
-        assert "/ Well-A" in content
-        assert "10" in content
-        # Second location has empty name
-        assert "/ Obs Point #3" in content
+        # Names follow the location as plain text (IWFM reads them as data)
+        assert "Well-A" in content
+        assert "Obs Point #3" in content
 
     def test_hydrograph_location_node_id_and_coords(self, tmp_path, full_config):
         """Verify the exact format of hydrograph location lines."""
         outfile = tmp_path / "gw_main.dat"
         write_gw_main_file(full_config, outfile)
         lines = outfile.read_text().splitlines()
-        # Find lines containing "/ Well-A"
-        well_a_lines = [ln for ln in lines if "/ Well-A" in ln]
+        well_a_lines = [ln for ln in lines if ln.rstrip().endswith("Well-A")]
         assert len(well_a_lines) == 1
-        line = well_a_lines[0]
-        # Format: "     {node_id:>6d}  0  {layer:>3d}  {x:>15.4f}  {y:>15.4f}  / {name}"
-        assert "    10  0    1" in line
-        assert "1234567.1234" in line
-        assert "9876543.5678" in line
+        # A location with a node ID is HYDTYP 1: ID  1  IOUTHL  IOUTH  NAME
+        assert well_a_lines[0].split() == ["1", "1", "1", "10", "Well-A"]
 
     def test_face_flow_section(self, tmp_path, full_config):
         outfile = tmp_path / "gw_main.dat"
         write_gw_main_file(full_config, outfile)
         content = outfile.read_text()
         assert "/ NOUTF" in content
-        assert str(Path("Results/GW_FaceFlow.out")) in content
+        assert r"Results\GW_FaceFlow.out" in content
         assert "/ FCHYDOUTFL" in content
         assert "1  1  100  101  Face_A" in content
         assert "2  2  200  201  Face_B" in content
@@ -416,12 +416,11 @@ class TestWriteGWMainFileFull:
         outfile = tmp_path / "gw_main.dat"
         write_gw_main_file(full_config, outfile)
         content = outfile.read_text()
-        # NGROUP line
-        assert "/ NGROUP (direct input)" in content
-        # Conversion factors line
-        assert "1.0  1.0  1.0  1.0  1.0  1.0  / Conversion factors" in content
-        # Time unit line
-        assert "1DAY" in content
+        assert "/ NGROUP" in content
+        assert "1.0  1.0  1.0  1.0  1.0  1.0  / FX FKH FS FN FV FL" in content
+        # IWFM reads three time units: TUNITKH, TUNITV, TUNITL
+        for name in ("TUNITKH", "TUNITV", "TUNITL"):
+            assert f"/ {name}" in content
 
     def test_aquifer_params_node_data(self, tmp_path, full_config):
         """Verify per-node aquifer parameter data is written correctly."""
@@ -444,18 +443,8 @@ class TestWriteGWMainFileFull:
         content = outfile.read_text()
         lines = content.splitlines()
 
-        # Find the conversion factors line to anchor ourselves
-        conv_idx = None
-        for i, ln in enumerate(lines):
-            if "/ Conversion factors" in ln:
-                conv_idx = i
-                break
-        assert conv_idx is not None
-
-        # After "Conversion factors" and "1DAY" comes the node data
-        # Node 1 layer 0 -> starts with node id "     1"
-        # Node 1 layer 1 -> starts with spaces "             "
-        time_idx = conv_idx + 1
+        # The node data follows the last time unit (TUNITL)
+        time_idx = next(i for i, ln in enumerate(lines) if "/ TUNITL" in ln)
         node1_layer0_idx = time_idx + 1
         node1_layer1_idx = time_idx + 2
 
@@ -487,8 +476,8 @@ class TestWriteGWMainFileFull:
         content = outfile.read_text()
         # Comment line
         assert "C  Initial Groundwater Heads" in content
-        # FACTICL
-        assert "/ FACTICL" in content
+        # FACTHP
+        assert "/ FACTHP" in content
         # Node 1 heads: 100.0, 90.0
         assert "100.0000" in content
         assert "90.0000" in content
@@ -502,15 +491,15 @@ class TestWriteGWMainFileFull:
         write_gw_main_file(full_config, outfile)
         lines = outfile.read_text().splitlines()
 
-        # Find the FACTICL line
+        # Find the FACTHP line
         facticl_idx = None
         for i, ln in enumerate(lines):
-            if "/ FACTICL" in ln:
+            if "/ FACTHP" in ln:
                 facticl_idx = i
                 break
         assert facticl_idx is not None
 
-        # Lines after FACTICL are the head data
+        # Lines after FACTHP are the head data
         head_line_1 = lines[facticl_idx + 1]
         head_line_2 = lines[facticl_idx + 2]
         head_line_3 = lines[facticl_idx + 3]
@@ -566,10 +555,16 @@ class TestWriteGWMainFileFull:
             "/ NOUTF",
             "/ FCHYDOUTFL",
             "/ NGROUP",
-            "/ Conversion factors",
+            "/ FX FKH FS FN FV FL",
+            "/ TUNITKH",
+            "/ TUNITV",
+            "/ TUNITL",
             "/ NEBK",
+            "/ FACT\n",
+            "/ TUNITH",
+            "/ IFLAGRF",
             "Initial Groundwater Heads",
-            "/ FACTICL",
+            "/ FACTHP",
         ]
 
         positions = []
@@ -641,15 +636,15 @@ class TestWriteGWMainFileMinimal:
         write_gw_main_file(minimal_config, outfile)
         content = outfile.read_text()
         assert "NGROUP" not in content
-        assert "Conversion factors" not in content
-        assert "1DAY" not in content
+        assert "FX FKH" not in content
+        assert "TUNITKH" not in content
 
     def test_no_initial_heads_section(self, tmp_path, minimal_config):
         outfile = tmp_path / "gw_min.dat"
         write_gw_main_file(minimal_config, outfile)
         content = outfile.read_text()
         assert "Initial Groundwater Heads" not in content
-        assert "FACTICL" not in content
+        assert "FACTHP" not in content
 
     def test_zero_hydrograph_locations(self, tmp_path, minimal_config):
         outfile = tmp_path / "gw_min.dat"
@@ -787,7 +782,7 @@ class TestAquiferParamsEdgeCases:
         outfile = tmp_path / "gw_allnone.dat"
         write_gw_main_file(config, outfile)
         content = outfile.read_text()
-        assert "/ NGROUP (direct input)" in content
+        assert "/ NGROUP" in content
         # Should still have per-node lines with zeros
         lines = content.splitlines()
         # Find lines after time unit that have node data
@@ -834,13 +829,8 @@ class TestAquiferParamsEdgeCases:
         write_gw_main_file(config, outfile)
         lines = outfile.read_text().splitlines()
 
-        # Find the "1DAY" line
-        time_idx = None
-        for i, ln in enumerate(lines):
-            if "1DAY" in ln:
-                time_idx = i
-                break
-        assert time_idx is not None
+        # The node data follows the last time unit (TUNITL)
+        time_idx = next(i for i, ln in enumerate(lines) if "/ TUNITL" in ln)
 
         # Node 1: 3 lines (layer 0, 1, 2)
         n1_l0 = lines[time_idx + 1]
@@ -872,7 +862,7 @@ class TestHydrographLocationEdgeCases:
     """Tests for hydrograph location formatting edge cases."""
 
     def test_location_without_name(self, tmp_path):
-        """Location with name=None should output empty string after '/'."""
+        """A location with name=None is written without a name."""
         loc = _make_hydro_loc(42, 1, 100.0, 200.0, None)
         config = _make_config(
             hydrograph_locations=[loc],
@@ -881,13 +871,8 @@ class TestHydrographLocationEdgeCases:
         outfile = tmp_path / "gw_noname.dat"
         write_gw_main_file(config, outfile)
         lines = outfile.read_text().splitlines()
-        # Find the hydrograph location line (contains "42" as node id)
-        loc_lines = [
-            ln for ln in lines if "42" in ln and "0" in ln and "/" in ln and "NOUTH" not in ln
-        ]
-        assert len(loc_lines) >= 1
-        # Name should be empty string (or " " after "/")
-        assert "/ " in loc_lines[0]
+        loc_lines = [ln for ln in lines if ln.split() == ["1", "1", "1", "42"]]
+        assert len(loc_lines) == 1
 
     def test_location_with_empty_name(self, tmp_path):
         """Location with name='' should output empty string after '/'."""
@@ -900,24 +885,16 @@ class TestHydrographLocationEdgeCases:
         write_gw_main_file(config, outfile)
         content = outfile.read_text()
         lines = content.splitlines()
-        loc_lines = [
-            ln
-            for ln in lines
-            if "/ " in ln
-            and "7" in ln
-            and "NOUTH" not in ln
-            and "FACTXY" not in ln
-            and "GWHYDOUTFL" not in ln
-        ]
-        assert len(loc_lines) >= 1
+        loc_lines = [ln for ln in lines if ln.split() == ["1", "1", "2", "7"]]
+        assert len(loc_lines) == 1
 
     def test_multiple_locations_all_written(self, tmp_path):
         """All hydrograph locations should appear in output."""
         locs = [
-            _make_hydro_loc(1, 1, 10.0, 20.0, "A"),
-            _make_hydro_loc(2, 1, 30.0, 40.0, "B"),
-            _make_hydro_loc(3, 2, 50.0, 60.0, "C"),
-            _make_hydro_loc(4, 3, 70.0, 80.0, "D"),
+            _make_hydro_loc(1, 1, 10.0, 20.0, "W_A"),
+            _make_hydro_loc(2, 1, 30.0, 40.0, "W_B"),
+            _make_hydro_loc(3, 2, 50.0, 60.0, "W_C"),
+            _make_hydro_loc(4, 3, 70.0, 80.0, "W_D"),
         ]
         config = _make_config(
             hydrograph_locations=locs,
@@ -930,8 +907,9 @@ class TestHydrographLocationEdgeCases:
         nouth_lines = [ln for ln in content.splitlines() if "/ NOUTH" in ln]
         assert "4" in nouth_lines[0]
         # All names present
-        for name in ["A", "B", "C", "D"]:
-            assert f"/ {name}" in content
+        rows = [ln.split() for ln in content.splitlines()]
+        for hid, name in enumerate(["W_A", "W_B", "W_C", "W_D"], start=1):
+            assert [str(hid), "1"] == next(r for r in rows if r and r[-1] == name)[:2]
 
 
 # =============================================================================
@@ -973,7 +951,7 @@ class TestOutputContentVerification:
 
     def test_exact_output_small_config(self, tmp_path):
         """Write a very small config and verify line-by-line content."""
-        loc = _make_hydro_loc(1, 1, 100.0, 200.0, "TestWell")
+        loc = _make_hydro_loc(0, 1, 100.0, 200.0, "TestWell")  # HYDTYP 0 (x-y)
         params = _make_aquifer_params(
             1,
             1,
@@ -1037,10 +1015,8 @@ class TestOutputContentVerification:
         assert "1" in lines[nouth_idx]
 
         # Hydrograph location line
-        hydro_line = next(ln for ln in lines if "/ TestWell" in ln)
-        assert "1" in hydro_line  # node_id
-        assert "100.0000" in hydro_line
-        assert "200.0000" in hydro_line
+        hydro_line = next(ln for ln in lines if ln.rstrip().endswith("TestWell"))
+        assert hydro_line.split() == ["1", "0", "1", "100.0000", "200.0000", "TestWell"]
 
         # NEBK = 0
         nebk_idx = next(i for i, ln in enumerate(lines) if "/ NEBK" in ln)
@@ -1048,7 +1024,7 @@ class TestOutputContentVerification:
 
         # Initial heads
         assert "C  Initial Groundwater Heads" in lines
-        facticl_idx = next(i for i, ln in enumerate(lines) if "/ FACTICL" in ln)
+        facticl_idx = next(i for i, ln in enumerate(lines) if "/ FACTHP" in ln)
         head_line = lines[facticl_idx + 1]
         assert "1" in head_line  # node id
         assert "50.0000" in head_line

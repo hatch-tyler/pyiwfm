@@ -6,7 +6,7 @@
 import Box from '@mui/material/Box';
 import IconButton from '@mui/material/IconButton';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { ConvergenceRecord } from '../../api/client';
 
 /** Convert IWFM date "MM/DD/YYYY_HH:MM" to ISO "YYYY-MM-DD" for Plotly. */
