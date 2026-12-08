@@ -124,6 +124,12 @@ export interface ViewerState {
   concentrationLogScale: boolean;
   concentrationTimes: string[];
   concentrationNLayers: number;
+  /** Unit label for concentrations; IWFM does not record one (set by the user) */
+  concentrationUnit: string;
+  /** Output times of the particle paths (IWFM time stamps), once loaded */
+  particleTimes: string[];
+  /** Current time of the map's shared time slider (ms), null = first time */
+  timelineTime: number | null;
 
   // === Root zone parameter colouring (mapColorProperty === 'rootzone_param') ===
   rzParamQuantity: RootZoneParamQuantity;
@@ -277,6 +283,9 @@ export interface ViewerState {
   setConcentrationLayer: (layer: number) => void;
   setConcentrationLogScale: (log: boolean) => void;
   setConcentrationTimes: (times: string[], nLayers: number) => void;
+  setConcentrationUnit: (unit: string) => void;
+  setParticleTimes: (times: string[]) => void;
+  setTimelineTime: (t: number | null) => void;
 
   // Root zone parameter colouring
   setRzParamQuantity: (q: RootZoneParamQuantity) => void;
@@ -334,6 +343,22 @@ export interface ViewerState {
 
   // Observations
   setObservations: (obs: ObservationFile[]) => void;
+}
+
+function readStoredString(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredString(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // storage unavailable: keep the value for this session only
+  }
 }
 
 export const useViewerStore = create<ViewerState>((set) => ({
@@ -448,6 +473,9 @@ export const useViewerStore = create<ViewerState>((set) => ({
   concentrationLogScale: false,
   concentrationTimes: [],
   concentrationNLayers: 1,
+  concentrationUnit: readStoredString('pyiwfm.concentrationUnit'),
+  particleTimes: [],
+  timelineTime: null,
 
   // Root zone parameter colouring
   rzParamQuantity: 'initial_abstraction',
@@ -622,6 +650,12 @@ export const useViewerStore = create<ViewerState>((set) => ({
   setConcentrationTimes: (times, nLayers) => set({
     concentrationTimes: times, concentrationNLayers: nLayers,
   }),
+  setConcentrationUnit: (unit) => {
+    writeStoredString('pyiwfm.concentrationUnit', unit);
+    set({ concentrationUnit: unit });
+  },
+  setParticleTimes: (times) => set({ particleTimes: times }),
+  setTimelineTime: (t) => set({ timelineTime: t }),
 
   // Root zone parameter colouring (land use change resets the category)
   setRzParamQuantity: (q) => set({ rzParamQuantity: q }),

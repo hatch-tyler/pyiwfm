@@ -4,7 +4,6 @@
 
 import { useEffect } from 'react';
 import Box from '@mui/material/Box';
-import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import Slider from '@mui/material/Slider';
 import FormControl from '@mui/material/FormControl';
@@ -21,6 +20,7 @@ import AccordionSummary from '@mui/material/AccordionSummary';
 import AccordionDetails from '@mui/material/AccordionDetails';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 
+import { SidePanel } from '../common/SidePanel';
 import { useViewerStore } from '../../stores/viewerStore';
 import { fetchProperties } from '../../api/client';
 import { LAYER_COLORS_HEX } from '../../constants/colors';
@@ -76,24 +76,8 @@ export default function ControlPanel() {
         : `${sliceAngle}°`;
 
   return (
-    <Paper
-      sx={{
-        width: 300,
-        height: '100%',
-        overflow: 'auto',
-        p: 2,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 2,
-      }}
-      elevation={2}
-    >
-      <Typography variant="h6" component="h2">
-        Controls
-      </Typography>
-
-      <Divider />
-
+    <SidePanel title="3D Controls" side="right" width={300} storageKey="3d-controls">
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       {/* Visibility Toggles */}
       <Box>
         <Typography variant="subtitle2" gutterBottom>
@@ -302,6 +286,7 @@ export default function ControlPanel() {
           </Box>
         </AccordionDetails>
       </Accordion>
-    </Paper>
+      </Box>
+    </SidePanel>
   );
 }

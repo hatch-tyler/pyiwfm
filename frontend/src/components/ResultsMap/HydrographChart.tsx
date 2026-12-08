@@ -24,7 +24,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
 import { getHydrographExportUrl } from '../../api/client';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { HydrographData, ObservationData, GWAllLayersData, SubsidenceAllLayersData } from '../../api/client';
 import { fetchGWHydrographAllLayers, fetchSubsidenceAllLayers } from '../../api/client';
 
@@ -207,7 +207,7 @@ export function HydrographChart({ data, observation, onClose }: HydrographChartP
         flexDirection: 'column',
         zIndex: 1300,
       } : {
-        height: 280,
+        height: { xs: 220, md: 280 },
         bgcolor: 'background.paper',
         borderTop: '1px solid',
         borderColor: 'divider',

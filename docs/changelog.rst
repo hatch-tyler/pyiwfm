@@ -198,12 +198,22 @@ Added
   between components that the viewer's Sankey diagram draws.
 - **Web viewer support for the IWFM 2026 features:**
 
-  - Overview: an "IWFM Features" card. It shows which 2026 and fork inputs
-    the model uses, the minimum IWFM build it needs
-    (``/api/model/iwfm-features``) and compatibility warnings.
+  - Overview: an "IWFM Version Features" card. It shows which 2026 and
+    fork inputs the model uses and where each is set (for example the
+    Simulation main file's 13th input file for transport), the minimum IWFM
+    build it needs (``/api/model/iwfm-features``) and compatibility
+    warnings. Overview cards in a row now share its height.
   - Results Map, transport overlay: domains, sources, a concentration
-    layer with time slider, layer selector, linear/log scale and a fixed
-    colour scale, and particle paths (``/api/transport/*``).
+    layer with layer selector, linear/log scale and a fixed colour scale,
+    and particle paths (``/api/transport/*``). IWFM records no
+    concentration unit (the output is the input unit times FACTCONC), so
+    the legend shows a unit label typed in the controls, kept between
+    visits.
+  - Results Map: one time slider (and play button) for heads, drawdown,
+    subsidence, concentrations and particle paths. Each shows its latest
+    output at or before the slider's date, concentrations none before
+    their first output, and particles their path so far with a dot where
+    each is.
   - Results Map: a "Root Zone Parameter" colouring for initial
     abstraction, root-depth scaling and curve numbers
     (``/api/rootzone/parameter-map``).
@@ -211,6 +221,15 @@ Added
     MXITERSP with demand unmet, and the held-diversions note.
   - Fixed: a missing hook dependency could leave the subsidence colouring
     stale.
+- **Web viewer on narrow screens and phones:** below 900 px the page tabs
+  become a hamburger menu that lists the pages vertically (Overview could
+  scroll out of reach), and wider screens get scrollable tabs. The control
+  panels of the 3D Mesh, Results Map, Budgets (with its location map) and
+  Z-Budgets tabs collapse to a thin strip, remembered per panel; on narrow
+  screens they open as a bottom sheet from a floating button. Charts get a
+  compact layout there (no floating toolbar, smaller fonts), the detail
+  drawers fill the screen width, and the 3D view now redraws when its panel
+  is collapsed or opened.
 - **Plots for the IWFM 2026 features** (``pyiwfm.visualization``):
 
   - ``plot_transport_setup``: mesh, transport domains and solute/particle

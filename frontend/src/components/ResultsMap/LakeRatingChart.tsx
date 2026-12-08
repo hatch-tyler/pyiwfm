@@ -11,7 +11,7 @@ import IconButton from '@mui/material/IconButton';
 import CloseIcon from '@mui/icons-material/Close';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { LakeRatingData } from '../../api/client';
 
 interface LakeRatingChartProps {
@@ -62,7 +62,7 @@ export function LakeRatingChart({ data, onClose }: LakeRatingChartProps) {
         bottom: 0,
         left: 0,
         right: 280,
-        height: 300,
+        height: { xs: 220, md: 300 },
         display: 'flex',
         flexDirection: 'column',
         zIndex: 10,

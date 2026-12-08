@@ -21,7 +21,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import Slider from '@mui/material/Slider';
 import CloseIcon from '@mui/icons-material/Close';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import {
   fetchElementLandUseTimeseries,
   fetchElementDetail,
@@ -228,7 +228,7 @@ export function ElementDetailPanel({ detail, onClose }: ElementDetailPanelProps)
       open={true}
       onClose={onClose}
       variant="persistent"
-      sx={{ '& .MuiDrawer-paper': { width: 480 } }}
+      sx={{ '& .MuiDrawer-paper': { width: { xs: '100%', sm: 480 } } }}
     >
       {/* Header */}
       <Box sx={{

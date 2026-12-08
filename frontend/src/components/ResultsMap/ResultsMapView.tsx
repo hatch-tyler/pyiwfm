@@ -19,6 +19,7 @@
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useTimeline, lastAtOrBefore, toEpochs, formatModelTime } from './timeline';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -95,6 +96,14 @@ interface ViewState {
   bearing: number;
 }
 
+/** A particle's position at the map's current time */
+interface ParticleHead {
+  id: number;
+  position: [number, number];
+  time: string;
+  layer: number;
+}
+
 export function ResultsMapView() {
   const {
     modelInfo, resultsInfo, properties,
@@ -137,12 +146,42 @@ export function ResultsMapView() {
     showConcentration, showParticlePaths,
     concentrationTimeIndex, concentrationLayer, concentrationLogScale,
     setTransportSummary, setConcentrationTimes,
+    concentrationTimes, concentrationUnit,
+    setHeadTimestep, setSubsidenceTimestep, setConcentrationTimeIndex, setParticleTimes,
     rzParamQuantity, rzParamLandUse, rzParamIndex, rzParamOptions,
     setRzParamOptions, setRzParamLandUse,
   } = useViewerStore();
 
   // Observation overlay data for hydrograph chart
   const observationData = useObservationOverlay();
+
+  // One time slider for every series: each shows its latest output at or
+  // before the shared time (concentrations: none before their first output).
+  const {
+    current: timelineNow,
+    headTimes: tlHeadTimes,
+    subsidenceTimes: tlSubsTimes,
+    concentrationTimes: tlConcTimes,
+  } = useTimeline();
+  const subsAnimating = isAnimating || isSubsidenceAnimating;
+  useEffect(() => {
+    const t = timelineNow;
+    if (t === null) return;
+    const st = useViewerStore.getState();
+    if (tlHeadTimes.length > 0) {
+      const i = Math.max(0, lastAtOrBefore(tlHeadTimes, t));
+      if (i !== st.headTimestep) setHeadTimestep(i);
+    }
+    if (tlSubsTimes.length > 0) {
+      const i = Math.max(0, lastAtOrBefore(tlSubsTimes, t));
+      if (i !== st.subsidenceTimestep) setSubsidenceTimestep(i);
+    }
+    if (tlConcTimes.length > 0) {
+      const i = lastAtOrBefore(tlConcTimes, t);
+      if (i !== st.concentrationTimeIndex) setConcentrationTimeIndex(i);
+    }
+  }, [timelineNow, tlHeadTimes, tlSubsTimes, tlConcTimes,
+      setHeadTimestep, setSubsidenceTimestep, setConcentrationTimeIndex]);
 
   // Local state
   const [geojson, setGeojson] = useState<GeoJSON.FeatureCollection | null>(null);
@@ -461,7 +500,7 @@ export function ResultsMapView() {
       setSubsidenceValues(cached.values);
       setSubsidenceMin(cached.min);
       setSubsidenceMax(cached.max);
-    } else if (isSubsidenceAnimating) {
+    } else if (subsAnimating) {
       const ts = subsidenceTimestep;
       const ly = subsidenceLayer;
       fetchSubsidenceByElement(ts, ly).then(data => {
@@ -502,7 +541,7 @@ export function ResultsMapView() {
     }
 
     // Prefetch next timestep when animating
-    if (isSubsidenceAnimating && subsidenceTimestep < (resultsInfo?.n_subsidence_timesteps ?? 0) - 1) {
+    if (subsAnimating && subsidenceTimestep < (resultsInfo?.n_subsidence_timesteps ?? 0) - 1) {
       const nextTs = subsidenceTimestep + 1;
       const nextKey = `${nextTs}:${subsidenceLayer}`;
       if (!subsCacheRef.current[nextKey]) {
@@ -526,7 +565,7 @@ export function ResultsMapView() {
         debounceRef.current = null;
       }
     };
-  }, [subsidenceTimestep, subsidenceLayer, hasSubsidenceSurface, colorBySubsidence, isSubsidenceAnimating, resultsInfo]);
+  }, [subsidenceTimestep, subsidenceLayer, hasSubsidenceSurface, colorBySubsidence, subsAnimating, resultsInfo]);
 
   // Fetch drawdown global range when drawdown mode activates or reference changes
   useEffect(() => {
@@ -712,22 +751,31 @@ export function ResultsMapView() {
       setConcFrame(null);
       return;
     }
-    const key = `${concentrationTimeIndex}:${concentrationLayer}`;
+    // The output times arrive with the first frame. Until then fetch the
+    // first output only to learn them; the shared time slider then picks
+    // the frame (or none, before the first output).
+    const timesKnown = concentrationTimes.length > 0;
+    if (timesKnown && concentrationTimeIndex < 0) {
+      setConcFrame(null);
+      return;
+    }
+    const fetchIndex = timesKnown ? concentrationTimeIndex : 0;
+    const key = `${fetchIndex}:${concentrationLayer}`;
     const cached = concCacheRef.current[key];
-    if (cached) {
+    if (cached && timesKnown) {
       setConcFrame(cached);
       return;
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      fetchTransportConcentration(concentrationTimeIndex, concentrationLayer)
+      fetchTransportConcentration(fetchIndex, concentrationLayer)
         .then(frame => {
           const cache = concCacheRef.current;
           const keys = Object.keys(cache);
           if (keys.length >= CONC_CACHE_LIMIT) delete cache[keys[0]];
           cache[key] = frame;
           if (cancelled) return;
-          setConcFrame(frame);
+          if (timesKnown) setConcFrame(frame);
           setConcentrationTimes(frame.times, frame.n_layers);
         })
         .catch(err => {
@@ -741,15 +789,40 @@ export function ResultsMapView() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [showConcentration, hasConcentrationOutput, concentrationTimeIndex, concentrationLayer, setConcentrationTimes]);
+  }, [showConcentration, hasConcentrationOutput, concentrationTimeIndex, concentrationLayer,
+      concentrationTimes.length, setConcentrationTimes]);
 
   // Load particle paths once when first shown
   useEffect(() => {
     if (!showParticlePaths || !hasParticleOutput || particleData) return;
     fetchTransportParticles()
-      .then(setParticleData)
+      .then((data) => {
+        setParticleData(data);
+        setParticleTimes(data.times);
+      })
       .catch(err => console.warn('Particle paths fetch:', err));
-  }, [showParticlePaths, hasParticleOutput, particleData]);
+  }, [showParticlePaths, hasParticleOutput, particleData, setParticleTimes]);
+
+  // Particle paths up to the shared time, and where each particle is then
+  const particleEpochs = useMemo(
+    () => (particleData ? particleData.particles.map((p) => toEpochs(p.times)) : []),
+    [particleData],
+  );
+  const particlesNow = useMemo(() => {
+    if (!particleData) return { paths: [] as ParticlePath[], heads: [] as ParticleHead[] };
+    const t = timelineNow;
+    const paths: ParticlePath[] = [];
+    const heads: ParticleHead[] = [];
+    particleData.particles.forEach((p, k) => {
+      const n = t === null ? p.path.length : lastAtOrBefore(particleEpochs[k], t) + 1;
+      if (n <= 0) return;
+      if (n >= 2) {
+        paths.push(n === p.path.length ? p : { ...p, path: p.path.slice(0, n), times: p.times.slice(0, n) });
+      }
+      heads.push({ id: p.id, position: p.path[n - 1], time: p.times[n - 1], layer: p.layers[n - 1] });
+    });
+    return { paths, heads };
+  }, [particleData, particleEpochs, timelineNow]);
 
   // Load head difference data
   useEffect(() => {
@@ -1558,7 +1631,7 @@ export function ResultsMapView() {
       if (showParticlePaths && particleData && particleData.particles.length > 0) {
         result.push(new PathLayer<ParticlePath>({
           id: 'particle-paths',
-          data: particleData.particles,
+          data: particlesNow.paths,
           getPath: (d) => d.path,
           getColor: PARTICLE_PATH_COLOR,
           getWidth: 2,
@@ -1574,6 +1647,32 @@ export function ResultsMapView() {
                 x: info.x ?? 0,
                 y: info.y ?? 0,
                 text: `Particle ${p.id} | ${p.path.length} points | ${t0} -> ${t1}`,
+              });
+            } else {
+              setTooltip(null);
+            }
+          },
+        }));
+      }
+      if (showParticlePaths && particlesNow.heads.length > 0) {
+        result.push(new ScatterplotLayer<ParticleHead>({
+          id: 'particle-positions',
+          data: particlesNow.heads,
+          getPosition: (d) => d.position,
+          getRadius: 4,
+          radiusUnits: 'pixels',
+          getFillColor: PARTICLE_PATH_COLOR,
+          getLineColor: [255, 255, 255, 220],
+          stroked: true,
+          lineWidthMinPixels: 1,
+          pickable: true,
+          onHover: (info: PickingInfo<ParticleHead>) => {
+            if (info.object) {
+              const h = info.object;
+              setTooltip({
+                x: info.x ?? 0,
+                y: info.y ?? 0,
+                text: `Particle ${h.id} | layer ${h.layer} | ${formatModelTime(h.time)}`,
               });
             } else {
               setTooltip(null);
@@ -1684,7 +1783,7 @@ export function ResultsMapView() {
     colorByRzParam, rzValues, rzMin, rzMax, rzParamQuantity,
     showConcentration, concFrame, concentrationLogScale,
     transportSummary, showTransportDomains, showTransportSources,
-    showParticlePaths, particleData,
+    showParticlePaths, particleData, particlesNow,
   ]);
 
   // Legend props
@@ -1817,7 +1916,7 @@ export function ResultsMapView() {
               min={concMin}
               max={concMax}
               midValue={concMid}
-              label={`Concentration, layer ${concFrame.layer}${concentrationLogScale ? ' (log)' : ''}: ${concFrame.time}${concFrame.truncated ? ' (truncated)' : ''}`}
+              label={`Concentration${concentrationUnit ? ` (${concentrationUnit})` : ''}, layer ${concFrame.layer}${concentrationLogScale ? ' (log)' : ''}: ${formatModelTime(concFrame.time)}${concFrame.truncated ? ' (truncated)' : ''}`}
               palette={CONCENTRATION_COLORS}
               format={formatValue}
               bottom={showLegend ? 104 : 24}

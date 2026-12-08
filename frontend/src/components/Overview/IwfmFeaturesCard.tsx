@@ -36,14 +36,18 @@ export function IwfmFeaturesCard() {
   return (
     <Card variant="outlined">
       <CardContent>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1, gap: 1 }}>
-          <Typography variant="subtitle1">IWFM Features</Typography>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5, gap: 1 }}>
+          <Typography variant="subtitle1">IWFM Version Features</Typography>
           <Chip
             label={data.minimum_iwfm ? `Needs ${data.minimum_iwfm}` : 'Any IWFM'}
             color={data.minimum_iwfm ? 'warning' : 'default'}
             size="small"
           />
         </Box>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+          Inputs added in IWFM 2026.0.1848 or the IWFM fork. A model that uses one
+          runs only with that IWFM build or later.
+        </Typography>
 
         {used.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
@@ -58,8 +62,8 @@ export function IwfmFeaturesCard() {
                   <Box component="span" sx={{ color: 'text.secondary' }}>: {f.detail}</Box>
                 )}
               </Typography>
-              <Typography variant="caption" color="text.secondary">
-                Requires {f.requires}
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                {f.where ? `${f.where} · ` : ''}needs {f.requires}
               </Typography>
             </Box>
           ))
@@ -68,12 +72,15 @@ export function IwfmFeaturesCard() {
         {unused.length > 0 && (
           <>
             <Button size="small" sx={{ px: 0, minWidth: 0 }} onClick={() => setShowUnused(!showUnused)}>
-              {showUnused ? 'Hide' : 'Show'} {unused.length} unused
+              {showUnused ? 'Hide' : 'Show'} {unused.length} other {unused.length === 1 ? 'feature' : 'features'} (not used)
             </Button>
             <Collapse in={showUnused}>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                Checked, but not used by this model:
+              </Typography>
               {unused.map((f) => (
                 <Typography key={f.key} variant="caption" color="text.disabled" sx={{ display: 'block' }}>
-                  {f.label} ({f.requires})
+                  {f.label} ({f.requires}{f.where ? `; ${f.where}` : ''})
                 </Typography>
               ))}
             </Collapse>

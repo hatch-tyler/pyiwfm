@@ -2005,6 +2005,8 @@ export interface IwfmFeature {
   detected: boolean;
   detail: string;
   requires: string;
+  /** The input that turns the feature on, e.g. "Simulation main file, 13th input file" */
+  where?: string;
 }
 
 export interface IwfmFeaturesResponse {

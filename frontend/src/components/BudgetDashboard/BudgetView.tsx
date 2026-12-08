@@ -6,7 +6,9 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import Box from '@mui/material/Box';
+import PlaceIcon from '@mui/icons-material/Place';
 import Typography from '@mui/material/Typography';
+import { SidePanel } from '../common/SidePanel';
 import Dialog from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
 import IconButton from '@mui/material/IconButton';
@@ -322,20 +324,26 @@ export function BudgetView() {
 
       {/* Right-side location map column */}
       {showMap && (
-        <Box sx={{
-          width: 280, flexShrink: 0, borderLeft: 1, borderColor: 'divider',
-          display: 'flex', flexDirection: 'column',
-        }}>
+        <SidePanel
+          title="Location"
+          side="right"
+          width={280}
+          storageKey="budget-location-map"
+          icon={<PlaceIcon sx={{ mr: 1 }} />}
+          fabIndex={1}
+          padding={0}
+        >
           <Box sx={{ width: '100%', height: 280, overflow: 'hidden' }}>
             <BudgetLocationMap budgetType={activeBudgetType} locationName={activeBudgetLocation} />
           </Box>
           <Typography
             variant="caption"
+            component="p"
             sx={{ px: 1, py: 0.5, textAlign: 'center', color: 'text.secondary' }}
           >
             {activeBudgetLocation}
           </Typography>
-        </Box>
+        </SidePanel>
       )}
 
       {/* Fullscreen chart dialog */}

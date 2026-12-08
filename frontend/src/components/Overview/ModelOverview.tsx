@@ -84,14 +84,20 @@ export function ModelOverview() {
   }
 
   return (
-    <Box sx={{ p: 3, overflowY: 'auto', height: '100%' }}>
+    <Box sx={{ p: { xs: 1.5, sm: 3 }, overflowY: 'auto', height: '100%' }}>
       {summary.source && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Source: {summary.source}
         </Typography>
       )}
 
-      <Grid container spacing={2}>
+      {/* Cards in a row share its height; the features card, whose list can
+          grow, takes a full row of its own so it never stretches the others. */}
+      <Grid
+        container
+        spacing={2}
+        sx={{ '& > .MuiGrid-item > .MuiCard-root': { height: '100%' } }}
+      >
         {/* Mesh */}
         <Grid item xs={12} sm={6} md={4}>
           <Card variant="outlined">
@@ -353,7 +359,7 @@ export function ModelOverview() {
         </Grid>
 
         {/* IWFM 2026 / fork features */}
-        <Grid item xs={12} sm={6} md={4}>
+        <Grid item xs={12}>
           <IwfmFeaturesCard />
         </Grid>
       </Grid>

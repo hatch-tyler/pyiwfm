@@ -6,18 +6,26 @@ uses (and so which IWFM build it needs), plus compatibility warnings.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 
 def _feature(
-    key: str, label: str, detected: bool, detail: str = "", requires: str = "2026.0.1848"
+    key: str,
+    label: str,
+    detected: bool,
+    detail: str = "",
+    requires: str = "2026.0.1848",
+    where: str = "",
 ) -> dict[str, Any]:
+    """One feature row; *where* names the input that turns the feature on."""
     return {
         "key": key,
         "label": label,
         "detected": bool(detected),
         "detail": detail,
         "requires": requires,
+        "where": where,
     }
 
 
@@ -34,10 +42,19 @@ def detect_iwfm_features(model: Any) -> dict[str, Any]:
             "Restart from BDT (RESTART = 2)",
             restart == 2,
             f"RESTART = {restart}" if restart is not None else "",
+            where="Simulation main file, RESTART",
         )
     )
     kc = meta.get("kc_file")
-    feats.append(_feature("kc_file", "Crop/habitat coefficient file (slot 12)", bool(kc), kc or ""))
+    feats.append(
+        _feature(
+            "kc_file",
+            "Crop/habitat coefficient file",
+            bool(kc),
+            kc or "",
+            where="Simulation main file, 12th input file",
+        )
+    )
 
     transport = getattr(model, "transport", None)
     tdetail = ""
@@ -49,8 +66,17 @@ def detect_iwfm_features(model: Any) -> dict[str, Any]:
             parts.append(f"{transport.particle_tracking.track_type.lower()} particle tracking")
         parts.append("coupled" if transport.common.is_coupled else "from saved flow")
         tdetail = ", ".join(parts)
+        main_file = getattr(transport, "main_file", None)
+        if main_file:
+            tdetail += f" ({Path(str(main_file)).name})"
     feats.append(
-        _feature("transport", "Transport component (slot 13)", transport is not None, tdetail)
+        _feature(
+            "transport",
+            "Solute transport / particle tracking",
+            transport is not None,
+            tdetail,
+            where="Simulation main file, 13th input file",
+        )
     )
 
     rz_version = str(meta.get("rootzone_version", "") or "")
@@ -62,14 +88,25 @@ def detect_iwfm_features(model: Any) -> dict[str, Any]:
             "Root zone v4.13",
             rz_version.strip() == "4.13",
             f"v{rz_version}" if rz_version else "",
+            where="Root zone main file, version header",
         )
     )
     feats.append(
-        _feature("initial_abstraction", "Initial abstraction (IA)", bool(ia), ", ".join(ia))
+        _feature(
+            "initial_abstraction",
+            "Initial abstraction (IA)",
+            bool(ia),
+            ", ".join(ia),
+            where="Root zone land-use files",
+        )
     )
     feats.append(
         _feature(
-            "root_depth_scaling", "Root-depth scaling factors", bool(scaling), ", ".join(scaling)
+            "root_depth_scaling",
+            "Root-depth scaling factors",
+            bool(scaling),
+            ", ".join(scaling),
+            where="Root zone land-use files",
         )
     )
 
@@ -81,6 +118,7 @@ def detect_iwfm_features(model: Any) -> dict[str, Any]:
             koptdv in (110, 111),
             f"KOPTDV = {koptdv}" if koptdv is not None else "",
             requires=fork,
+            where="Simulation main file, KOPTDV",
         )
     )
     pdist = meta.get("pump_dist_option")
@@ -91,6 +129,7 @@ def detect_iwfm_features(model: Any) -> dict[str, Any]:
             pdist is not None,
             f"PUMPDIST = {pdist}" if pdist is not None else "",
             requires=fork,
+            where="Pumping main file, after PUMPOUTFL",
         )
     )
     v50_warn = [w for w in meta.get("iwfm_compat_warnings", []) if "v5" in w]
@@ -101,6 +140,7 @@ def detect_iwfm_features(model: Any) -> dict[str, Any]:
             bool(v50_warn),
             "official IWFM stops at the first time step" if v50_warn else "",
             requires=fork,
+            where="Root zone v5.0 land-use area files",
         )
     )
 

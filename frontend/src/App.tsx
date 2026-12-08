@@ -2,7 +2,7 @@
  * Main application component with tab navigation.
  */
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import AppBar from '@mui/material/AppBar';
 import Toolbar from '@mui/material/Toolbar';
@@ -10,6 +10,20 @@ import Typography from '@mui/material/Typography';
 import Alert from '@mui/material/Alert';
 import Tabs from '@mui/material/Tabs';
 import Tab from '@mui/material/Tab';
+import IconButton from '@mui/material/IconButton';
+import Drawer from '@mui/material/Drawer';
+import List from '@mui/material/List';
+import ListItemButton from '@mui/material/ListItemButton';
+import ListItemIcon from '@mui/material/ListItemIcon';
+import ListItemText from '@mui/material/ListItemText';
+import Divider from '@mui/material/Divider';
+import MenuIcon from '@mui/icons-material/Menu';
+import DashboardIcon from '@mui/icons-material/Dashboard';
+import ViewInArIcon from '@mui/icons-material/ViewInAr';
+import MapIcon from '@mui/icons-material/Map';
+import BarChartIcon from '@mui/icons-material/BarChart';
+import PieChartIcon from '@mui/icons-material/PieChart';
+import MonitorHeartIcon from '@mui/icons-material/MonitorHeart';
 
 import { ModelOverview } from './components/Overview/ModelOverview';
 import { Viewer3D } from './components/Viewer3D';
@@ -21,6 +35,7 @@ import { BudgetView } from './components/BudgetDashboard/BudgetView';
 import { ZBudgetView } from './components/ZBudgetDashboard';
 import { DiagnosticsView } from './components/Diagnostics';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { useIsNarrow } from './components/common/useIsNarrow';
 import { useViewerStore } from './stores/viewerStore';
 import { fetchModelInfo, fetchBounds, fetchResultsInfo, fetchProperties, fetchObservations } from './api/client';
 
@@ -34,6 +49,16 @@ const TAB_HASHES: Record<string, number> = {
   '#diagnostics': 5,
 };
 const HASH_FOR_TAB = ['#overview', '#3d', '#results', '#budgets', '#zbudgets', '#diagnostics'];
+
+// Pages in tab order (the hamburger menu lists them vertically)
+const PAGES = [
+  { label: 'Overview', icon: <DashboardIcon /> },
+  { label: '3D Mesh', icon: <ViewInArIcon /> },
+  { label: 'Results Map', icon: <MapIcon /> },
+  { label: 'Budgets', icon: <BarChartIcon /> },
+  { label: 'Z-Budgets', icon: <PieChartIcon /> },
+  { label: 'Diagnostics', icon: <MonitorHeartIcon /> },
+];
 
 export default function App() {
   const {
@@ -49,6 +74,9 @@ export default function App() {
     setProperties,
     setObservations,
   } = useViewerStore();
+  const narrow = useIsNarrow();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const title = modelInfo?.name ?? 'IWFM Viewer';
 
   // Load model info on mount
   useEffect(() => {
@@ -126,29 +154,77 @@ export default function App() {
   }, [setActiveTab]);
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
-      {/* Header with Tabs */}
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
+      {/* Header: tabs on wide screens, a hamburger menu on narrow ones */}
       <AppBar position="static" elevation={1}>
-        <Toolbar variant="dense" sx={{ minHeight: 48 }}>
-          <Typography variant="h6" component="h1" sx={{ mr: 4, whiteSpace: 'nowrap' }}>
-            {modelInfo?.name ?? 'IWFM Viewer'}
-          </Typography>
-          <Tabs
-            value={activeTab}
-            onChange={(_, v) => setActiveTab(v)}
-            textColor="inherit"
-            indicatorColor="secondary"
-            sx={{ minHeight: 48 }}
+        <Toolbar variant="dense" sx={{ minHeight: 48, px: { xs: 1, sm: 2 } }}>
+          {narrow && (
+            <IconButton
+              color="inherit"
+              edge="start"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Open navigation menu"
+              sx={{ mr: 1 }}
+            >
+              <MenuIcon />
+            </IconButton>
+          )}
+          <Typography
+            variant="h6"
+            component="h1"
+            noWrap
+            title={title}
+            sx={{ mr: narrow ? 1 : 4, flexShrink: narrow ? 1 : 0, maxWidth: narrow ? '45vw' : 320 }}
           >
-            <Tab label="Overview" sx={{ minHeight: 48 }} />
-            <Tab label="3D Mesh" sx={{ minHeight: 48 }} />
-            <Tab label="Results Map" sx={{ minHeight: 48 }} />
-            <Tab label="Budgets" sx={{ minHeight: 48 }} />
-            <Tab label="Z-Budgets" sx={{ minHeight: 48 }} />
-            <Tab label="Diagnostics" sx={{ minHeight: 48 }} />
-          </Tabs>
+            {title}
+          </Typography>
+          {narrow ? (
+            <Typography variant="subtitle1" noWrap sx={{ opacity: 0.85, flexGrow: 1 }}>
+              {PAGES[activeTab]?.label}
+            </Typography>
+          ) : (
+            <Tabs
+              value={activeTab}
+              onChange={(_, v) => setActiveTab(v)}
+              textColor="inherit"
+              indicatorColor="secondary"
+              variant="scrollable"
+              scrollButtons="auto"
+              allowScrollButtonsMobile
+              sx={{ minHeight: 48, flexGrow: 1, minWidth: 0 }}
+            >
+              {PAGES.map((p) => (
+                <Tab key={p.label} label={p.label} sx={{ minHeight: 48 }} />
+              ))}
+            </Tabs>
+          )}
         </Toolbar>
       </AppBar>
+
+      {/* Navigation menu (narrow screens) */}
+      <Drawer anchor="left" open={narrow && menuOpen} onClose={() => setMenuOpen(false)}>
+        <Box sx={{ width: 260 }} role="navigation" aria-label="Pages">
+          <Typography variant="subtitle1" noWrap sx={{ px: 2, py: 1.5, fontWeight: 600 }}>
+            {title}
+          </Typography>
+          <Divider />
+          <List>
+            {PAGES.map((p, i) => (
+              <ListItemButton
+                key={p.label}
+                selected={i === activeTab}
+                onClick={() => {
+                  setActiveTab(i);
+                  setMenuOpen(false);
+                }}
+              >
+                <ListItemIcon>{p.icon}</ListItemIcon>
+                <ListItemText primary={p.label} />
+              </ListItemButton>
+            ))}
+          </List>
+        </Box>
+      </Drawer>
 
       {/* Error Alert */}
       {error && (
@@ -179,9 +255,9 @@ export default function App() {
                 <Box
                   sx={{
                     position: 'absolute',
-                    top: 16,
-                    left: 16,
-                    maxWidth: 350,
+                    top: { xs: 8, sm: 16 },
+                    left: { xs: 8, sm: 16 },
+                    maxWidth: { xs: 'calc(100% - 16px)', sm: 350 },
                   }}
                 >
                   <InfoPanel />

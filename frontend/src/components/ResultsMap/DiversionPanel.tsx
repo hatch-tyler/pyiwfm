@@ -77,7 +77,7 @@ export function DiversionPanel({ diversions, onClose }: DiversionPanelProps) {
       open={true}
       onClose={handleClose}
       variant="persistent"
-      sx={{ '& .MuiDrawer-paper': { width: 420, pt: 0, display: 'flex', flexDirection: 'column' } }}
+      sx={{ '& .MuiDrawer-paper': { width: { xs: '100%', sm: 420 }, pt: 0, display: 'flex', flexDirection: 'column' } }}
     >
       {/* Header */}
       <Box sx={{

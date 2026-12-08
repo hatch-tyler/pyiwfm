@@ -11,7 +11,7 @@ import IconButton from '@mui/material/IconButton';
 import CloseIcon from '@mui/icons-material/Close';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
-import Plot from 'react-plotly.js';
+import Plot from '../common/Plot';
 import type { StreamNodeRatingData } from '../../api/client';
 
 interface StreamNodeRatingChartProps {
@@ -51,7 +51,7 @@ export function StreamNodeRatingChart({ data, onClose }: StreamNodeRatingChartPr
         bottom: 0,
         left: 0,
         right: 280,
-        height: 280,
+        height: { xs: 220, md: 280 },
         display: 'flex',
         flexDirection: 'column',
         zIndex: 10,

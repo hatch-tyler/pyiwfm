@@ -425,7 +425,7 @@ export function DiagnosticsView() {
     : undefined;
 
   return (
-    <Box sx={{ p: 3, overflowY: 'auto', height: '100%' }}>
+    <Box sx={{ p: { xs: 1.5, sm: 3 }, overflowY: 'auto', height: '100%' }}>
       <Typography variant="h5" sx={{ mb: 2 }}>Simulation Diagnostics</Typography>
 
       <SummaryCards summary={summary} />
